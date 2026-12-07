@@ -1,0 +1,93 @@
+import * as THREE from 'three';
+
+export interface RenderStats {
+  drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  lightCount: number;
+  shadowLightCount: number;
+}
+
+/**
+ * Owns the Three.js WebGLRenderer, Scene, and main PerspectiveCamera.
+ */
+export class SceneManager {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene: THREE.Scene;
+  readonly camera: THREE.PerspectiveCamera;
+  private readonly container: HTMLElement;
+
+  constructor(container: HTMLElement) {
+    this.container = container;
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(container.clientWidth, container.clientHeight);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
+
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x04060a);
+    this.scene.fog = new THREE.FogExp2(0x04060a, 0.045);
+
+    const aspect = container.clientWidth / Math.max(1, container.clientHeight);
+    this.camera = new THREE.PerspectiveCamera(72, aspect, 0.08, 120);
+    this.camera.rotation.order = 'YXZ';
+
+    window.addEventListener('resize', this.handleResize);
+  }
+
+  get domElement(): HTMLCanvasElement {
+    return this.renderer.domElement;
+  }
+
+  render(): void {
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  getRenderStats(): RenderStats {
+    let lightCount = 0;
+    let shadowLightCount = 0;
+
+    this.scene.traverse((obj) => {
+      if (obj instanceof THREE.Light) {
+        lightCount += 1;
+        if (obj.castShadow) {
+          shadowLightCount += 1;
+        }
+      }
+    });
+
+    const { render, memory } = this.renderer.info;
+    return {
+      drawCalls: render.calls,
+      triangles: render.triangles,
+      geometries: memory.geometries,
+      textures: memory.textures,
+      lightCount,
+      shadowLightCount,
+    };
+  }
+
+  dispose(): void {
+    window.removeEventListener('resize', this.handleResize);
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
+
+  private readonly handleResize = (): void => {
+    const width = this.container.clientWidth;
+    const height = Math.max(1, this.container.clientHeight);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+  };
+}
