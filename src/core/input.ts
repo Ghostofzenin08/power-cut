@@ -1,0 +1,385 @@
+export interface InputSnapshot {
+  /** Normalized movement vector: x = strafe [-1..1], y = forward [-1..1] */
+  moveX: number;
+  moveY: number;
+  /** Accumulated look delta in radians-ready pixels since last consume */
+  lookDeltaX: number;
+  lookDeltaY: number;
+  sprint: boolean;
+  crouch: boolean;
+  interactPressed: boolean;
+  flashlightPressed: boolean;
+  debugTogglePressed: boolean;
+  pointerLocked: boolean;
+  gamepadConnected: boolean;
+  touchActive: boolean;
+}
+
+export interface KeyState {
+  forward: boolean;
+  backward: boolean;
+  left: boolean;
+  right: boolean;
+  sprint: boolean;
+  crouch: boolean;
+}
+
+/** Applies radial or axial deadzone to a gamepad axis in [-1, 1]. */
+export function applyDeadzone(value: number, deadzone = 0.15): number {
+  if (Math.abs(value) < deadzone) return 0;
+  const sign = Math.sign(value);
+  return (sign * (Math.abs(value) - deadzone)) / (1 - deadzone);
+}
+
+/** Computes clamped movement axes from digital key state. */
+export function computeDigitalMoveAxes(keys: KeyState): { x: number; y: number } {
+  const x = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+  const y = (keys.forward ? 1 : 0) - (keys.backward ? 1 : 0);
+  const len = Math.hypot(x, y);
+  if (len > 1) {
+    return { x: x / len, y: y / len };
+  }
+  return { x, y };
+}
+
+/**
+ * Unified input manager for Keyboard/Mouse (Pointer Lock), Gamepad, and basic Touch.
+ */
+export class InputManager {
+  private readonly targetElement: HTMLElement;
+  private readonly keys: KeyState = {
+    forward: false,
+    backward: false,
+    left: false,
+    right: false,
+    sprint: false,
+    crouch: false,
+  };
+
+  private lookDeltaX = 0;
+  private lookDeltaY = 0;
+  private interactQueued = false;
+  private flashlightQueued = false;
+  private debugToggleQueued = false;
+  private pointerLocked = false;
+
+  // Touch state
+  private touchEnabled = false;
+  private moveTouchId: number | null = null;
+  private moveTouchOrigin = { x: 0, y: 0 };
+  private touchMove = { x: 0, y: 0 };
+  private lookTouchId: number | null = null;
+  private lookTouchLast = { x: 0, y: 0 };
+  private touchOverlayEl: HTMLElement | null = null;
+
+  // Gamepad edge-trigger state
+  private prevGamepadInteract = false;
+  private prevGamepadFlashlight = false;
+
+  private readonly onPointerLockChangeCallbacks = new Set<(locked: boolean) => void>();
+
+  constructor(targetElement: HTMLElement) {
+    this.targetElement = targetElement;
+    this.touchEnabled = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    this.bindEvents();
+    if (this.touchEnabled) {
+      this.createTouchControls();
+    }
+  }
+
+  requestPointerLock(): void {
+    if (document.pointerLockElement !== this.targetElement) {
+      void Promise.resolve(this.targetElement.requestPointerLock()).catch(() => undefined);
+    }
+  }
+
+  onPointerLockChange(cb: (locked: boolean) => void): () => void {
+    this.onPointerLockChangeCallbacks.add(cb);
+    return () => {
+      this.onPointerLockChangeCallbacks.delete(cb);
+    };
+  }
+
+  isPointerLocked(): boolean {
+    return this.pointerLocked;
+  }
+
+  /**
+   * Samples current input state and consumes accumulated look deltas and one-shot presses.
+   */
+  consumeSnapshot(frameDt = 1 / 60): InputSnapshot {
+    const digital = computeDigitalMoveAxes(this.keys);
+    let moveX = digital.x;
+    let moveY = digital.y;
+    let sprint = this.keys.sprint;
+    let crouch = this.keys.crouch;
+
+    let lookX = this.lookDeltaX;
+    let lookY = this.lookDeltaY;
+    this.lookDeltaX = 0;
+    this.lookDeltaY = 0;
+
+    // Combine touch movement
+    if (this.moveTouchId !== null) {
+      moveX = Math.max(-1, Math.min(1, moveX + this.touchMove.x));
+      moveY = Math.max(-1, Math.min(1, moveY + this.touchMove.y));
+    }
+
+    // Poll Gamepad
+    let gamepadConnected = false;
+    const gamepads = navigator.getGamepads();
+    for (const gp of gamepads) {
+      if (!gp || !gp.connected) continue;
+      gamepadConnected = true;
+
+      const lx = applyDeadzone(gp.axes[0] ?? 0);
+      const ly = applyDeadzone(-(gp.axes[1] ?? 0));
+      if (lx !== 0 || ly !== 0) {
+        moveX = Math.max(-1, Math.min(1, moveX + lx));
+        moveY = Math.max(-1, Math.min(1, moveY + ly));
+      }
+
+      const rx = applyDeadzone(gp.axes[2] ?? 0);
+      const ry = applyDeadzone(gp.axes[3] ?? 0);
+      const gamepadLookSpeed = 900; // equivalent px/sec
+      lookX += rx * gamepadLookSpeed * frameDt;
+      lookY += ry * gamepadLookSpeed * frameDt;
+
+      // Standard mapping: A(0)=Interact, X(2)=Flashlight, B(1)=Crouch, L3/LB(4)=Sprint
+      const gpInteract = gp.buttons[0]?.pressed ?? false;
+      const gpCrouch = gp.buttons[1]?.pressed ?? false;
+      const gpFlashlight = gp.buttons[2]?.pressed ?? false;
+      const gpSprint = (gp.buttons[4]?.pressed ?? false) || (gp.buttons[10]?.pressed ?? false);
+
+      if (gpInteract && !this.prevGamepadInteract) {
+        this.interactQueued = true;
+      }
+      if (gpFlashlight && !this.prevGamepadFlashlight) {
+        this.flashlightQueued = true;
+      }
+      this.prevGamepadInteract = gpInteract;
+      this.prevGamepadFlashlight = gpFlashlight;
+
+      sprint = sprint || gpSprint;
+      crouch = crouch || gpCrouch;
+      break;
+    }
+
+    const snapshot: InputSnapshot = {
+      moveX,
+      moveY,
+      lookDeltaX: lookX,
+      lookDeltaY: lookY,
+      sprint,
+      crouch,
+      interactPressed: this.interactQueued,
+      flashlightPressed: this.flashlightQueued,
+      debugTogglePressed: this.debugToggleQueued,
+      pointerLocked: this.pointerLocked,
+      gamepadConnected,
+      touchActive: this.touchEnabled && (this.moveTouchId !== null || this.lookTouchId !== null),
+    };
+
+    this.interactQueued = false;
+    this.flashlightQueued = false;
+    this.debugToggleQueued = false;
+
+    return snapshot;
+  }
+
+  dispose(): void {
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('mousemove', this.handleMouseMove);
+    document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
+    this.targetElement.removeEventListener('touchstart', this.handleTouchStart);
+    window.removeEventListener('touchmove', this.handleTouchMove);
+    window.removeEventListener('touchend', this.handleTouchEnd);
+    window.removeEventListener('touchcancel', this.handleTouchEnd);
+    this.touchOverlayEl?.remove();
+    this.onPointerLockChangeCallbacks.clear();
+  }
+
+  private bindEvents(): void {
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('mousemove', this.handleMouseMove);
+    document.addEventListener('pointerlockchange', this.handlePointerLockChange);
+
+    if (this.touchEnabled) {
+      this.targetElement.addEventListener('touchstart', this.handleTouchStart, { passive: false });
+      window.addEventListener('touchmove', this.handleTouchMove, { passive: false });
+      window.addEventListener('touchend', this.handleTouchEnd);
+      window.addEventListener('touchcancel', this.handleTouchEnd);
+    }
+  }
+
+  private createTouchControls(): void {
+    const overlay = document.createElement('div');
+    overlay.className = 'touch-controls';
+
+    const makeBtn = (label: string, onPress: () => void): HTMLButtonElement => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = label;
+      btn.className = 'touch-btn';
+      btn.addEventListener('touchstart', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        onPress();
+      });
+      return btn;
+    };
+
+    overlay.appendChild(
+      makeBtn('Flashlight', () => {
+        this.flashlightQueued = true;
+      }),
+    );
+    overlay.appendChild(
+      makeBtn('Interact', () => {
+        this.interactQueued = true;
+      }),
+    );
+
+    document.body.appendChild(overlay);
+    this.touchOverlayEl = overlay;
+  }
+
+  private readonly handleKeyDown = (e: KeyboardEvent): void => {
+    switch (e.code) {
+      case 'KeyW':
+      case 'ArrowUp':
+        this.keys.forward = true;
+        break;
+      case 'KeyS':
+      case 'ArrowDown':
+        this.keys.backward = true;
+        break;
+      case 'KeyA':
+      case 'ArrowLeft':
+        this.keys.left = true;
+        break;
+      case 'KeyD':
+      case 'ArrowRight':
+        this.keys.right = true;
+        break;
+      case 'ShiftLeft':
+      case 'ShiftRight':
+        this.keys.sprint = true;
+        break;
+      case 'KeyC':
+      case 'ControlLeft':
+        this.keys.crouch = true;
+        break;
+      case 'KeyE':
+        if (!e.repeat) this.interactQueued = true;
+        break;
+      case 'KeyF':
+        if (!e.repeat) this.flashlightQueued = true;
+        break;
+      case 'F3':
+        e.preventDefault();
+        if (!e.repeat) this.debugToggleQueued = true;
+        break;
+      default:
+        break;
+    }
+  };
+
+  private readonly handleKeyUp = (e: KeyboardEvent): void => {
+    switch (e.code) {
+      case 'KeyW':
+      case 'ArrowUp':
+        this.keys.forward = false;
+        break;
+      case 'KeyS':
+      case 'ArrowDown':
+        this.keys.backward = false;
+        break;
+      case 'KeyA':
+      case 'ArrowLeft':
+        this.keys.left = false;
+        break;
+      case 'KeyD':
+      case 'ArrowRight':
+        this.keys.right = false;
+        break;
+      case 'ShiftLeft':
+      case 'ShiftRight':
+        this.keys.sprint = false;
+        break;
+      case 'KeyC':
+      case 'ControlLeft':
+        this.keys.crouch = false;
+        break;
+      default:
+        break;
+    }
+  };
+
+  private readonly handleMouseMove = (e: MouseEvent): void => {
+    if (!this.pointerLocked) return;
+    this.lookDeltaX += e.movementX;
+    this.lookDeltaY += e.movementY;
+  };
+
+  private readonly handlePointerLockChange = (): void => {
+    this.pointerLocked = document.pointerLockElement === this.targetElement;
+    for (const cb of this.onPointerLockChangeCallbacks) {
+      cb(this.pointerLocked);
+    }
+  };
+
+  private readonly handleTouchStart = (e: TouchEvent): void => {
+    const halfWidth = window.innerWidth / 2;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const touch = e.changedTouches[i];
+      if (!touch) continue;
+      if (touch.clientX < halfWidth && this.moveTouchId === null) {
+        this.moveTouchId = touch.identifier;
+        this.moveTouchOrigin = { x: touch.clientX, y: touch.clientY };
+        this.touchMove = { x: 0, y: 0 };
+      } else if (touch.clientX >= halfWidth && this.lookTouchId === null) {
+        this.lookTouchId = touch.identifier;
+        this.lookTouchLast = { x: touch.clientX, y: touch.clientY };
+      }
+    }
+  };
+
+  private readonly handleTouchMove = (e: TouchEvent): void => {
+    if (this.moveTouchId !== null || this.lookTouchId !== null) {
+      e.preventDefault();
+    }
+    const maxRadius = 48;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const touch = e.changedTouches[i];
+      if (!touch) continue;
+      if (touch.identifier === this.moveTouchId) {
+        const dx = touch.clientX - this.moveTouchOrigin.x;
+        const dy = this.moveTouchOrigin.y - touch.clientY;
+        this.touchMove = {
+          x: Math.max(-1, Math.min(1, dx / maxRadius)),
+          y: Math.max(-1, Math.min(1, dy / maxRadius)),
+        };
+      } else if (touch.identifier === this.lookTouchId) {
+        this.lookDeltaX += (touch.clientX - this.lookTouchLast.x) * 1.5;
+        this.lookDeltaY += (touch.clientY - this.lookTouchLast.y) * 1.5;
+        this.lookTouchLast = { x: touch.clientX, y: touch.clientY };
+      }
+    }
+  };
+
+  private readonly handleTouchEnd = (e: TouchEvent): void => {
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const touch = e.changedTouches[i];
+      if (!touch) continue;
+      if (touch.identifier === this.moveTouchId) {
+        this.moveTouchId = null;
+        this.touchMove = { x: 0, y: 0 };
+      } else if (touch.identifier === this.lookTouchId) {
+        this.lookTouchId = null;
+      }
+    }
+  };
+}
