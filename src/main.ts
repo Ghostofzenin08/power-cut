@@ -5,6 +5,8 @@ import { InputManager, type InputSnapshot } from './core/input';
 import { SeededRandom } from './core/prng';
 import { SceneManager } from './core/sceneManager';
 import { PlayerController } from './entities/playerController';
+import { Stalker } from './entities/stalker';
+import { StalkerVisual } from './entities/stalkerMesh';
 import { Flashlight } from './lighting/flashlight';
 import { LightDebugView } from './lighting/lightDebugView';
 import type { FlashlightBeam } from './lighting/lightStateManager';
@@ -50,16 +52,31 @@ function bootstrap(): void {
   const interactPrompt = new InteractPrompt();
   const powerHud = new PowerHud();
 
-  const level = createPhase1TestLevel();
-  const builtLevel = buildLevelScene(level);
+  let level = createPhase1TestLevel();
+  let builtLevel = buildLevelScene(level);
   sceneManager.scene.add(builtLevel.group);
 
-  const lightDebugView = new LightDebugView(level.navGrid);
+  let lightDebugView = new LightDebugView(level.navGrid);
   sceneManager.scene.add(lightDebugView.mesh);
 
-  const player = new PlayerController(level.spawn, { headBobEnabled: true });
-  const flashlight = new Flashlight();
+  let player = new PlayerController(level.spawn, { headBobEnabled: true });
+  let flashlight = new Flashlight();
+  const stalkerSpawn = { x: 10.5, z: -8.2 };
+  const stalker = new Stalker(stalkerSpawn);
+  const stalkerVisual = new StalkerVisual();
+  sceneManager.scene.add(stalkerVisual.group);
+
   const eventRng = new SeededRandom('power-cut-events');
+
+  // Caught overlay
+  const caughtOverlay = document.createElement('div');
+  caughtOverlay.className = 'caught-overlay';
+  const caughtTitle = document.createElement('h2');
+  caughtTitle.textContent = 'CAUGHT IN THE DARK';
+  const caughtSub = document.createElement('p');
+  caughtSub.textContent = 'Press [R] to restart';
+  caughtOverlay.append(caughtTitle, caughtSub);
+  document.body.appendChild(caughtOverlay);
 
   // Three.js SpotLight for player flashlight (2nd and final shadow-casting light)
   const spotLight = new THREE.SpotLight(
@@ -82,7 +99,7 @@ function bootstrap(): void {
   lockBanner.type = 'button';
   lockBanner.className = 'lock-banner';
   lockBanner.textContent =
-    'Click to lock mouse (E interact, F flashlight, F4 light debug, F6 test event)';
+    'Click to lock mouse (E interact, F flashlight, F4 light debug, F6 power event)';
   lockBanner.addEventListener('click', () => {
     inputManager.requestPointerLock();
   });
@@ -105,6 +122,27 @@ function bootstrap(): void {
   let smoothedFrameMs = 16.67;
   let nextEventTimer = 35;
   let testEventCycle = 0;
+  let simTime = 0;
+
+  const resetRun = (): void => {
+    sceneManager.scene.remove(builtLevel.group);
+    builtLevel.dispose();
+    sceneManager.scene.remove(lightDebugView.mesh);
+    lightDebugView.dispose();
+
+    level = createPhase1TestLevel();
+    builtLevel = buildLevelScene(level);
+    sceneManager.scene.add(builtLevel.group);
+
+    lightDebugView = new LightDebugView(level.navGrid);
+    sceneManager.scene.add(lightDebugView.mesh);
+
+    player = new PlayerController(level.spawn, { headBobEnabled: true });
+    flashlight = new Flashlight();
+    stalker.reset(stalkerSpawn);
+    caughtOverlay.classList.remove('visible');
+    nextEventTimer = 35;
+  };
 
   const getTargetedInteractable = (): TargetedInteractable | null => {
     const eye = player.getEyePosition();
@@ -180,6 +218,16 @@ function bootstrap(): void {
       if (latestInput.lightDebugTogglePressed) {
         lightDebugView.toggle();
       }
+      if (latestInput.restartPressed && stalker.getSnapshot().caughtPlayer) {
+        resetRun();
+        return;
+      }
+
+      if (stalker.getSnapshot().caughtPlayer) {
+        caughtOverlay.classList.add('visible');
+        return;
+      }
+
       if (latestInput.flashlightPressed) {
         flashlight.toggle();
       }
@@ -194,13 +242,13 @@ function bootstrap(): void {
         testEventCycle = (testEventCycle + 1) % 3;
       }
 
-      // Natural seeded brownout/surge events
       nextEventTimer -= dt;
       if (nextEventTimer <= 0) {
         nextEventTimer = eventRng.range(28, 45);
         level.powerGrid.triggerEvent(eventRng.chance(0.5) ? 'brownout' : 'surge', 8);
       }
 
+      simTime += dt;
       player.update(dt, latestInput, level.colliders);
       flashlight.update(dt);
 
@@ -240,8 +288,11 @@ function bootstrap(): void {
       latestPower = level.powerGrid.update(dt);
       syncLightingFromPower(level);
 
+      const beam = getCurrentFlashlightBeam();
+      stalker.update(dt, player.getFeetPosition(), level.navGrid, level.lightState, beam);
+
       builtLevel.update(dt, latestPower.lightDimFactor);
-      lightDebugView.update(level.lightState, level.navGrid, getCurrentFlashlightBeam());
+      lightDebugView.update(level.lightState, level.navGrid, beam);
       powerHud.update(latestPower, flashlight.batteryPercent, flashlight.isOn);
     },
     onRender: (alpha: number, frameDt: number) => {
@@ -258,6 +309,9 @@ function bootstrap(): void {
       spotLight.target.position.set(pose.x + lookX * 4, pose.y + lookY * 4, pose.z + lookZ * 4);
       spotLight.intensity = flashlight.isOn ? 18 * flashlight.intensity : 0;
 
+      const stalkerSnap = stalker.getSnapshot(alpha);
+      stalkerVisual.sync(stalkerSnap, simTime);
+
       sceneManager.render();
 
       const instFrameMs = Math.max(0.1, frameDt * 1000);
@@ -266,6 +320,7 @@ function bootstrap(): void {
       smoothedFrameMs = lerp(smoothedFrameMs, instFrameMs, 0.1);
 
       const feet = player.getFeetPosition();
+      const stalkerDist = Math.hypot(stalkerSnap.x - feet.x, stalkerSnap.z - feet.z);
       debugOverlay.update({
         fps: smoothedFps,
         frameMs: smoothedFrameMs,
@@ -278,6 +333,8 @@ function bootstrap(): void {
         flashlightOn: flashlight.isOn,
         flashlightBattery: flashlight.batteryPercent,
         lightDebugOn: lightDebugView.isVisible(),
+        stalkerState: stalkerSnap.state,
+        stalkerDist,
       });
     },
   });
