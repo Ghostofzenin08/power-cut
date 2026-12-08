@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.7] - Phase 6: Objectives and Level Design
+- Added Night 1–4 progression (`src/world/objectives.ts`) with escalating fuse counts, keycards, power budgets, and entity rosters.
+- Expanded facility layout (`src/world/levelData.ts`) with the **Research Lab** wing, **Exit Airlock**, loopable lab tables, keycard-locked doors, and `SeededRandom` item/entity placement with soft-lock prevention.
+- Added visual meshes for **Power Fuses**, **Keycards**, **Main Breaker Panel**, and **Exit Airlock** (`src/world/levelBuilder.ts`).
+- Added `ObjectivesHud` (`src/ui/objectivesHud.ts`) and Night Victory / Next Night (`[Enter]`) progression in `src/main.ts`.
+- Added unit tests in `tests/objectives.test.ts`.
+
 ## [0.0.6] - Phase 5: Additional Entities & Asset Polish
 - Implemented **Lurker** (`src/entities/lurker.ts`), **Mimic** (`src/entities/mimic.ts`), and **Light-eater** (`src/entities/lightEater.ts`) with distinct counterplay and `isEntityObserved` FOV+LOS detection (`src/ai/freezeDetection.ts`).
 - Added `drainFuel` to `PowerGrid` (`src/power/powerGrid.ts`) for Light-eater power siphoning.
