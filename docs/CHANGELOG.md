@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.0.8] - Phase 7: Audio and Atmosphere
+- Added procedural Web Audio API spatial sound engine (`src/audio/audioEngine.ts`) with HRTF `PannerNode` 3D positioning for Stalker/Lurker/Mimic/Light-eater movement, freeze static-cut tells, generator hum, footsteps, breathing, and interaction SFX.
+- Added dynamic tension drone music and pure spatial math helpers (`src/audio/spatialMath.ts`).
+- Added toggleable single-pass post-processing pipeline (`src/core/postProcessing.ts`: vignette, film grain, chromatic aberration; toggle with `F7`, mute audio with `M`).
+- Added unit tests in `tests/audio.test.ts`.
+
 ## [0.0.7] - Phase 6: Objectives and Level Design
 - Added Night 1–4 progression (`src/world/objectives.ts`) with escalating fuse counts, keycards, power budgets, and entity rosters.
 - Expanded facility layout (`src/world/levelData.ts`) with the **Research Lab** wing, **Exit Airlock**, loopable lab tables, keycard-locked doors, and `SeededRandom` item/entity placement with soft-lock prevention.
