@@ -1,5 +1,18 @@
 import type { AABBCollider, Vec3Like } from './collision';
+import { LightStateManager, type RoomLightSource } from '../lighting/lightStateManager';
+import { PowerGrid } from '../power/powerGrid';
 import { NavGrid } from './navGrid';
+
+export interface LightSwitchDef {
+  id: string;
+  roomId: string;
+  label: string;
+  x: number;
+  y: number;
+  z: number;
+  /** Normal direction the switch plate faces */
+  facing: 'north' | 'south' | 'east' | 'west';
+}
 
 export interface RoomDef {
   id: string;
@@ -40,12 +53,24 @@ export interface DoorDef {
   collider: AABBCollider;
 }
 
+export interface TerminalDef {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  z: number;
+}
+
 export interface LevelState {
   rooms: RoomDef[];
   boxes: BoxDef[];
   doors: DoorDef[];
+  lightSwitches: LightSwitchDef[];
+  terminal: TerminalDef;
   colliders: AABBCollider[];
   navGrid: NavGrid;
+  lightState: LightStateManager;
+  powerGrid: PowerGrid;
   spawn: { x: number; z: number; yaw: number };
 }
 
@@ -378,6 +403,109 @@ export function createPhase1TestLevel(): LevelState {
     ...doors.map((d) => d.collider),
   ];
 
+  const lightSwitches: LightSwitchDef[] = [
+    {
+      id: 'switch_security',
+      roomId: 'security_office',
+      label: 'Security Office Lights',
+      x: 1.25,
+      y: 1.35,
+      z: -3.82,
+      facing: 'south',
+    },
+    {
+      id: 'switch_corridor',
+      roomId: 'main_corridor',
+      label: 'Corridor Lights',
+      x: -1.25,
+      y: 1.35,
+      z: -4.18,
+      facing: 'north',
+    },
+    {
+      id: 'switch_storage',
+      roomId: 'storage_room',
+      label: 'Storage Room Lights',
+      x: -8.18,
+      y: 1.35,
+      z: -4.8,
+      facing: 'west',
+    },
+    {
+      id: 'switch_generator',
+      roomId: 'generator_bay',
+      label: 'Generator Bay Lights',
+      x: 8.18,
+      y: 1.35,
+      z: -4.8,
+      facing: 'east',
+    },
+  ];
+
+  const lightState = new LightStateManager();
+  const powerGrid = new PowerGrid({
+    maxFuel: 100,
+    initialFuel: 100,
+    baseCapacityWatts: 900,
+    baseIdleFuelDrain: 0.12,
+    fuelBurnPerKw: 1.15,
+  });
+
+  const roomLights: RoomLightSource[] = rooms.map((room) => {
+    const startOn = room.id === 'security_office' || room.id === 'main_corridor';
+    powerGrid.registerConsumer({
+      id: `light_${room.id}`,
+      label: `${room.name} Lights`,
+      category: 'light',
+      priority: 2,
+      baseWatts: 220,
+      requestedOn: startOn,
+    });
+    return {
+      id: `light_${room.id}`,
+      roomId: room.id,
+      position: room.lightPosition,
+      range: 12,
+      enabled: startOn,
+      bounds: {
+        minX: room.minX,
+        maxX: room.maxX,
+        minZ: room.minZ,
+        maxZ: room.maxZ,
+      },
+    };
+  });
+  lightState.setRoomLights(roomLights);
+  lightState.updateOccluders(colliders);
+
+  for (const door of doors) {
+    powerGrid.registerConsumer({
+      id: door.id,
+      label: door.label,
+      category: 'door',
+      priority: 3,
+      baseWatts: 60,
+      requestedOn: !door.isOpen,
+    });
+  }
+
+  const terminal: TerminalDef = {
+    id: 'terminal_security',
+    label: 'Security Terminal',
+    x: -2.2,
+    y: 1.1,
+    z: 1.5,
+  };
+  powerGrid.registerConsumer({
+    id: terminal.id,
+    label: terminal.label,
+    category: 'terminal',
+    priority: 1,
+    baseWatts: 280,
+    requestedOn: true,
+  });
+  powerGrid.update(0);
+
   const navGrid = new NavGrid({
     minX: -14.5,
     maxX: 15.5,
@@ -391,20 +519,36 @@ export function createPhase1TestLevel(): LevelState {
     rooms,
     boxes,
     doors,
+    lightSwitches,
+    terminal,
     colliders,
     navGrid,
+    lightState,
+    powerGrid,
     spawn: { x: 0, z: 2.2, yaw: 0 },
   };
 }
 
 /**
- * Toggles a door open/closed and updates its collider + NavGrid walkability.
+ * Toggles a door open/closed and updates its collider, NavGrid walkability, light occluders, and power draw.
  */
 export function toggleDoor(level: LevelState, doorId: string): DoorDef | null {
   const door = level.doors.find((d) => d.id === doorId);
   if (!door) return null;
   door.isOpen = !door.isOpen;
   door.collider.active = !door.isOpen;
+  level.powerGrid.setConsumerRequested(door.id, !door.isOpen);
   level.navGrid.bakeFromColliders(level.colliders, 0.3);
+  level.lightState.updateOccluders(level.colliders);
   return door;
+}
+
+/**
+ * Syncs LightStateManager room lights from PowerGrid active consumer states.
+ */
+export function syncLightingFromPower(level: LevelState): void {
+  for (const room of level.rooms) {
+    const consumer = level.powerGrid.getConsumer(`light_${room.id}`);
+    level.lightState.setRoomLightEnabled(room.id, consumer?.active ?? false);
+  }
 }
