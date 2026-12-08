@@ -130,6 +130,15 @@ export class PowerGrid {
     }
   }
 
+  /** External fuel drain (e.g., Light-eater siphoning power). Clamped >= 0. */
+  drainFuel(amount: number): void {
+    const clampedDrain = Math.max(0, amount);
+    this.fuel = Math.max(0, this.fuel - clampedDrain);
+    if (this.fuel <= 0) {
+      this.forceBlackout();
+    }
+  }
+
   /**
    * Advances generator fuel, evaluates capacity vs demand, sheds excess load by priority,
    * and triggers blackout if fuel reaches 0.
