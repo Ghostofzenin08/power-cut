@@ -15,6 +15,7 @@ export interface DebugMetrics {
   lightDebugOn?: boolean;
   stalkerState?: string;
   stalkerDist?: number;
+  entitiesSummary?: string;
 }
 
 /**
@@ -55,6 +56,7 @@ export class DebugOverlay {
       lightDebugOn,
       stalkerState,
       stalkerDist,
+      entitiesSummary,
     } = metrics;
     const posStr = playerPos
       ? `(${playerPos.x.toFixed(2)}, ${playerPos.y.toFixed(2)}, ${playerPos.z.toFixed(2)})`
@@ -62,13 +64,13 @@ export class DebugOverlay {
     const battStr = flashlightBattery !== undefined ? `${flashlightBattery.toFixed(0)}%` : 'n/a';
     const stalkerDistStr = stalkerDist !== undefined ? `${stalkerDist.toFixed(1)}m` : 'n/a';
     this.root.textContent = [
-      `POWER CUT [Phase 4] (F3 debug | F4 light zones | F6 power event)`,
+      `POWER CUT [Phase 5] (F3 debug | F4 light zones | F6 power event)`,
       `FPS: ${fps.toFixed(0)} (${frameMs.toFixed(1)} ms) | Ticks: ${simTicks}`,
       `Draw Calls: ${renderStats.drawCalls} | Tris: ${renderStats.triangles}`,
       `Lights: ${renderStats.lightCount} (Shadow: ${renderStats.shadowLightCount}) | LightDebug: ${lightDebugOn ? 'ON' : 'OFF'}`,
       `Pos: ${posStr} | Crouch: ${crouching ? 'YES' : 'NO'}`,
       `Room: ${roomName ?? 'Unknown'} | Flashlight: ${flashlightOn ? 'ON' : 'OFF'} (${battStr})`,
-      `Stalker: ${stalkerState?.toUpperCase() ?? 'N/A'} (${stalkerDistStr})`,
+      `Stalker: ${stalkerState?.toUpperCase() ?? 'N/A'} (${stalkerDistStr}) | ${entitiesSummary ?? ''}`,
       `Pointer Lock: ${input.pointerLocked ? 'LOCKED' : 'UNLOCKED'} | Gamepad: ${input.gamepadConnected ? 'YES' : 'NO'}`,
     ].join('\n');
   }
