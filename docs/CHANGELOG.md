@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.0.0] - Phase 9: Save, Optimization, and Release
+- Added versioned save/load checkpoints (`src/save/saveManager.ts`) with safe migration and `Continue Shift (Night X)` on the Main Menu.
+- Configured Vite `manualChunks` (`three-vendor` split) and relative `base: './'` in `vite.config.ts`.
+- Added PWA support (`public/manifest.webmanifest`, `public/sw.js`, `public/icon.svg`, `index.html`).
+- Added `README.md`, `docs/DEPLOYMENT.md`, `.github/workflows/deploy.yml`, and unit tests in `tests/save.test.ts`.
+
 ## [0.0.9] - Phase 8: UI, Tutorial, and Accessibility
 - Added `GameSettings` (`src/ui/settings.ts`) with Graphics Quality, Mouse Sensitivity, Master Volume, Subtitles, Reduced Motion, and Flicker Reduction (photosensitivity-safe smooth dimming in `src/lighting/flashlight.ts`).
 - Added `MenuSystem` (`src/ui/menuSystem.ts`) with Main Menu, Pause Menu (auto-opens on pointer-lock release), Settings & Accessibility screen, Death/Retry screen with entity-specific survival hints, and Night Victory screen.
