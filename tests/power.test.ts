@@ -136,11 +136,11 @@ describe('PowerGrid', () => {
     const afterDoorOpen = level.powerGrid.update(1 / 60).loadWatts;
     expect(afterDoorOpen).toBe(initialLoad - 60);
 
-    // Turning on Storage Room light (+220W) pushes demand to 1060W > 900W capacity,
-    // which sheds the lowest-priority Security Terminal (280W) -> 780W
+    // Turning on Storage Room light (+220W) pushes demand over Night 1 capacity (1000W),
+    // which sheds the lowest-priority Security Terminal (280W) -> afterDoorOpen + 220 - 280 = 840W
     level.powerGrid.setConsumerRequested('light_storage_room', true);
     const afterLightOn = level.powerGrid.update(1 / 60).loadWatts;
-    expect(afterLightOn).toBe(780);
+    expect(afterLightOn).toBe(afterDoorOpen + 220 - 280);
     expect(level.powerGrid.getConsumer('terminal_security')?.active).toBe(false);
     expect(level.powerGrid.getConsumer('light_storage_room')?.active).toBe(true);
 
