@@ -35,8 +35,8 @@ export class SceneManager {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x04060a);
-    this.scene.fog = new THREE.FogExp2(0x04060a, 0.045);
+    this.scene.background = new THREE.Color(0x020306);
+    this.scene.fog = new THREE.FogExp2(0x020306, 0.065);
 
     const aspect = container.clientWidth / Math.max(1, container.clientHeight);
     this.camera = new THREE.PerspectiveCamera(72, aspect, 0.08, 120);
