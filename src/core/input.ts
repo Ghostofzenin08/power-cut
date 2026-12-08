@@ -10,6 +10,7 @@ export interface InputSnapshot {
   interactPressed: boolean;
   flashlightPressed: boolean;
   restartPressed: boolean;
+  nextNightPressed: boolean;
   debugTogglePressed: boolean;
   lightDebugTogglePressed: boolean;
   powerEventTestPressed: boolean;
@@ -64,6 +65,7 @@ export class InputManager {
   private interactQueued = false;
   private flashlightQueued = false;
   private restartQueued = false;
+  private nextNightQueued = false;
   private debugToggleQueued = false;
   private lightDebugToggleQueued = false;
   private powerEventTestQueued = false;
@@ -181,6 +183,7 @@ export class InputManager {
       interactPressed: this.interactQueued,
       flashlightPressed: this.flashlightQueued,
       restartPressed: this.restartQueued,
+      nextNightPressed: this.nextNightQueued,
       debugTogglePressed: this.debugToggleQueued,
       lightDebugTogglePressed: this.lightDebugToggleQueued,
       powerEventTestPressed: this.powerEventTestQueued,
@@ -192,6 +195,7 @@ export class InputManager {
     this.interactQueued = false;
     this.flashlightQueued = false;
     this.restartQueued = false;
+    this.nextNightQueued = false;
     this.debugToggleQueued = false;
     this.lightDebugToggleQueued = false;
     this.powerEventTestQueued = false;
@@ -292,6 +296,9 @@ export class InputManager {
         break;
       case 'KeyR':
         if (!e.repeat) this.restartQueued = true;
+        break;
+      case 'Enter':
+        if (!e.repeat) this.nextNightQueued = true;
         break;
       case 'F3':
         e.preventDefault();
