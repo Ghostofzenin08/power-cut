@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { DoorDef, LevelState } from './levelData';
+import { createProceduralTextures } from './proceduralTextures';
 
 interface DoorVisual {
   door: DoorDef;
@@ -35,24 +36,26 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
   const roomLightVisuals: RoomLightVisual[] = [];
   const interactableMeshes: THREE.Object3D[] = [];
 
+  const textures = createProceduralTextures();
+
   const floorMat = new THREE.MeshStandardMaterial({
-    color: 0x1a1f26,
-    roughness: 0.88,
-    metalness: 0.12,
+    map: textures.floor,
+    roughness: 0.85,
+    metalness: 0.14,
   });
   const ceilingMat = new THREE.MeshStandardMaterial({
     color: 0x151920,
     roughness: 0.95,
   });
   const wallMat = new THREE.MeshStandardMaterial({
-    color: 0x2a313d,
-    roughness: 0.88,
-    metalness: 0.08,
+    map: textures.wall,
+    roughness: 0.85,
+    metalness: 0.1,
   });
   const propMat = new THREE.MeshStandardMaterial({
-    color: 0x3f4959,
-    roughness: 0.6,
-    metalness: 0.3,
+    map: textures.crate,
+    roughness: 0.58,
+    metalness: 0.32,
   });
   const beamMat = new THREE.MeshStandardMaterial({
     color: 0x4b3f35,
@@ -61,15 +64,29 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
   });
   const doorMat = new THREE.MeshStandardMaterial({
     color: 0x4f6175,
-    roughness: 0.5,
-    metalness: 0.45,
+    roughness: 0.45,
+    metalness: 0.5,
+  });
+  const handleMat = new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    roughness: 0.25,
+    metalness: 0.85,
   });
   const switchPlateMat = new THREE.MeshStandardMaterial({
     color: 0x64748b,
     roughness: 0.4,
     metalness: 0.5,
   });
-  materials.push(floorMat, ceilingMat, wallMat, propMat, beamMat, doorMat, switchPlateMat);
+  materials.push(
+    floorMat,
+    ceilingMat,
+    wallMat,
+    propMat,
+    beamMat,
+    doorMat,
+    handleMat,
+    switchPlateMat,
+  );
 
   // Very dim ambient fill so unlit rooms are dark and atmospheric
   const hemi = new THREE.HemisphereLight(0x1e293b, 0x05070a, 0.1);
@@ -176,19 +193,37 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
     if (box.id === 'prop_generator_unit') {
       mesh.userData = { interactableType: 'generator', label: 'Emergency Generator' };
       interactableMeshes.push(mesh);
+
+      // Generator exhaust pipe & warning beacon detail
+      const pipeGeo = new THREE.CylinderGeometry(0.14, 0.14, 1.5, 10);
+      const beaconGeo = new THREE.BoxGeometry(0.24, 0.14, 0.24);
+      const beaconMat = new THREE.MeshStandardMaterial({
+        color: 0xf59e0b,
+        emissive: 0xd97706,
+        emissiveIntensity: 1.0,
+      });
+      geometries.push(pipeGeo, beaconGeo);
+      materials.push(beaconMat);
+
+      const pipe = new THREE.Mesh(pipeGeo, handleMat);
+      pipe.position.set(box.x + 0.6, box.y + 1.35, box.z - 0.7);
+      const beacon = new THREE.Mesh(beaconGeo, beaconMat);
+      beacon.position.set(box.x - 0.7, box.y + 0.96, box.z);
+      group.add(pipe, beacon);
     }
     group.add(mesh);
   }
 
-  // Security Terminal monitor on the security desk
-  const termGeo = new THREE.BoxGeometry(0.65, 0.42, 0.14);
+  // Security Terminal monitor + keyboard on the security desk
+  const termGeo = new THREE.BoxGeometry(0.68, 0.44, 0.14);
+  const kbdGeo = new THREE.BoxGeometry(0.54, 0.04, 0.22);
   const termMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
     emissive: 0x38bdf8,
     emissiveIntensity: 0.9,
     roughness: 0.3,
   });
-  geometries.push(termGeo);
+  geometries.push(termGeo, kbdGeo);
   materials.push(termMat);
   const termMesh = new THREE.Mesh(termGeo, termMat);
   termMesh.position.set(level.terminal.x, level.terminal.y, level.terminal.z);
@@ -197,7 +232,9 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
     terminalId: level.terminal.id,
     label: level.terminal.label,
   };
-  group.add(termMesh);
+  const kbdMesh = new THREE.Mesh(kbdGeo, handleMat);
+  kbdMesh.position.set(level.terminal.x, level.terminal.y - 0.18, level.terminal.z + 0.24);
+  group.add(termMesh, kbdMesh);
   interactableMeshes.push(termMesh);
 
   for (const door of level.doors) {
@@ -224,7 +261,21 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
     mesh.receiveShadow = true;
     mesh.userData = { interactableType: 'door', doorId: door.id, label: door.label };
 
-    pivot.add(mesh);
+    // Door handle bar
+    const handleGeo = new THREE.BoxGeometry(
+      door.axis === 'x' ? 0.18 : 0.22,
+      0.06,
+      door.axis === 'x' ? 0.22 : 0.18,
+    );
+    geometries.push(handleGeo);
+    const handle = new THREE.Mesh(handleGeo, handleMat);
+    if (door.axis === 'x') {
+      handle.position.set(door.width - 0.22, 1.05, 0);
+    } else {
+      handle.position.set(0, 1.05, door.width - 0.22);
+    }
+
+    pivot.add(mesh, handle);
     group.add(pivot);
     interactableMeshes.push(mesh);
 
@@ -262,6 +313,7 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
       termMat.emissiveIntensity = termActive ? 0.9 * dimFactor : 0.05;
     },
     dispose: () => {
+      textures.dispose();
       for (const geo of geometries) geo.dispose();
       for (const mat of materials) mat.dispose();
     },
