@@ -3,7 +3,7 @@ import type {
   LightQueryResult,
   LightStateManager,
 } from '../lighting/lightStateManager';
-import type { Vec3Like } from '../world/collision';
+import { raycastColliders, type AABBCollider, type Vec3Like } from '../world/collision';
 
 /**
  * Multi-point light detection for entities.
@@ -29,4 +29,37 @@ export function isEntityLit(
   }
 
   return bestResult;
+}
+
+/**
+ * Checks whether an entity is inside the player's camera FOV cone with clear line-of-sight.
+ * Used by the Mimic (freezes when observed OR lit).
+ */
+export function isEntityObserved(
+  entityPos: Vec3Like,
+  entityHeight: number,
+  playerEyePos: Vec3Like,
+  playerLookDir: Vec3Like,
+  colliders: readonly AABBCollider[],
+  cosHalfFov = Math.cos((42 * Math.PI) / 180),
+  maxRange = 22,
+): boolean {
+  const targetY = entityPos.y + entityHeight * 0.55;
+  const dx = entityPos.x - playerEyePos.x;
+  const dy = targetY - playerEyePos.y;
+  const dz = entityPos.z - playerEyePos.z;
+  const dist = Math.hypot(dx, dy, dz);
+
+  if (dist > maxRange) return false;
+  if (dist < 0.25) return true;
+
+  const dirX = dx / dist;
+  const dirY = dy / dist;
+  const dirZ = dz / dist;
+  const dot = dirX * playerLookDir.x + dirY * playerLookDir.y + dirZ * playerLookDir.z;
+  if (dot < cosHalfFov) return false;
+
+  const blockers = colliders.filter((c) => c.active && c.blocksLight !== false);
+  const hit = raycastColliders(playerEyePos, { x: dirX, y: dirY, z: dirZ }, dist - 0.15, blockers);
+  return !hit.hit;
 }
