@@ -1,7 +1,14 @@
+import { SeededRandom } from '../core/prng';
 import type { AABBCollider, Vec3Like } from './collision';
 import { LightStateManager, type RoomLightSource } from '../lighting/lightStateManager';
 import { PowerGrid } from '../power/powerGrid';
 import { NavGrid } from './navGrid';
+import {
+  getNightConfig,
+  ObjectiveManager,
+  type NightConfig,
+  type PickupItemDef,
+} from './objectives';
 
 export interface LightSwitchDef {
   id: string;
@@ -50,6 +57,9 @@ export interface DoorDef {
   height: number;
   thickness: number;
   isOpen: boolean;
+  /** Optional keycard ID required to unlock/open this door. */
+  requiredKeycardId?: string;
+  locked?: boolean;
   collider: AABBCollider;
 }
 
@@ -61,7 +71,16 @@ export interface TerminalDef {
   z: number;
 }
 
+export interface EntitySpawns {
+  stalker: { x: number; z: number } | null;
+  lurker: { x: number; z: number } | null;
+  mimic: { x: number; z: number } | null;
+  lightEater: { x: number; z: number } | null;
+}
+
 export interface LevelState {
+  night: NightConfig;
+  seed: string | number;
   rooms: RoomDef[];
   boxes: BoxDef[];
   doors: DoorDef[];
@@ -71,6 +90,8 @@ export interface LevelState {
   navGrid: NavGrid;
   lightState: LightStateManager;
   powerGrid: PowerGrid;
+  objectives: ObjectiveManager;
+  entitySpawns: EntitySpawns;
   spawn: { x: number; z: number; yaw: number };
 }
 
@@ -198,14 +219,36 @@ function addWallWithDoorway(
   }
 }
 
-/**
- * Builds the Phase 1 multi-room test facility:
- * - Security Office (south, spawn)
- * - Main Corridor (center)
- * - Storage Room (west, includes a low crouch-beam alcove)
- * - Generator Bay (east)
- */
 export function createPhase1TestLevel(): LevelState {
+  return createFacilityLevel(1, 'phase1-default', { lockDoors: false });
+}
+
+function shuffleWithRng<T>(items: readonly T[], rng: SeededRandom): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = rng.int(0, i);
+    const tmp = arr[i];
+    const swap = arr[j];
+    if (tmp !== undefined && swap !== undefined) {
+      arr[i] = swap;
+      arr[j] = tmp;
+    }
+  }
+  return arr;
+}
+
+/**
+ * Builds the multi-wing facility layout with hand-authored rooms and seeded item/entity placement.
+ */
+export function createFacilityLevel(
+  nightNumber = 1,
+  seed: string | number = 'facility-shift',
+  options: { lockDoors?: boolean } = {},
+): LevelState {
+  const night = getNightConfig(nightNumber);
+  const rng = new SeededRandom(`${seed}-night-${night.nightNumber}`);
+  const lockDoors = options.lockDoors ?? true;
+
   const wallH = 3.4;
   const wallT = 0.3;
 
@@ -254,6 +297,17 @@ export function createPhase1TestLevel(): LevelState {
       lightPosition: { x: 11.5, y: wallH - 0.25, z: -6 },
       lightColor: 0xff9b6a,
     },
+    {
+      id: 'research_lab',
+      name: 'Research Lab',
+      minX: -6,
+      maxX: 6,
+      minZ: -16,
+      maxZ: -8,
+      height: wallH,
+      lightPosition: { x: 0, y: wallH - 0.25, z: -12 },
+      lightColor: 0xa5f3fc,
+    },
   ];
 
   const boxes: BoxDef[] = [];
@@ -265,33 +319,36 @@ export function createPhase1TestLevel(): LevelState {
   addWallWithDoorway(boxes, 'sec_north', 'x', -4, -4, 4, wallH, wallT, 0, 1.6, 2.4);
 
   // Main Corridor perimeter
-  // South wall segments outside Security Office
   addWallWithDoorway(boxes, 'corr_south_w', 'x', -4, -8, -4, wallH, wallT);
   addWallWithDoorway(boxes, 'corr_south_e', 'x', -4, 4, 8, wallH, wallT);
-  // North wall of corridor
-  addWallWithDoorway(boxes, 'corr_north', 'x', -8, -8, 8, wallH, wallT);
+  // North wall of corridor (door at x = 0 to Research Lab)
+  addWallWithDoorway(boxes, 'corr_north', 'x', -8, -8, 8, wallH, wallT, 0, 1.6, 2.4);
   // West wall of corridor (door at z = -6 to Storage Room)
   addWallWithDoorway(boxes, 'corr_west', 'z', -8, -8, -4, wallH, wallT, -6, 1.6, 2.4);
   // East wall of corridor (door at z = -6 to Generator Bay)
   addWallWithDoorway(boxes, 'corr_east', 'z', 8, -8, -4, wallH, wallT, -6, 1.6, 2.4);
 
-  // Storage Room perimeter (shares x = -8 between z=-8..-4)
+  // Storage Room perimeter
   addWallWithDoorway(boxes, 'stor_west', 'z', -14, -10, -2, wallH, wallT);
   addWallWithDoorway(boxes, 'stor_north', 'x', -10, -14, -8, wallH, wallT);
   addWallWithDoorway(boxes, 'stor_south', 'x', -2, -14, -8, wallH, wallT);
   addWallWithDoorway(boxes, 'stor_east_n', 'z', -8, -10, -8, wallH, wallT);
   addWallWithDoorway(boxes, 'stor_east_s', 'z', -8, -4, -2, wallH, wallT);
 
-  // Generator Bay perimeter (shares x = 8 between z=-8..-4)
+  // Generator Bay perimeter
   addWallWithDoorway(boxes, 'gen_east', 'z', 15, -10, -2, wallH, wallT);
   addWallWithDoorway(boxes, 'gen_north', 'x', -10, 8, 15, wallH, wallT);
   addWallWithDoorway(boxes, 'gen_south', 'x', -2, 8, 15, wallH, wallT);
   addWallWithDoorway(boxes, 'gen_west_n', 'z', 8, -10, -8, wallH, wallT);
   addWallWithDoorway(boxes, 'gen_west_s', 'z', 8, -4, -2, wallH, wallT);
 
+  // Research Lab perimeter (shares z = -8 with corridor)
+  addWallWithDoorway(boxes, 'lab_west', 'z', -6, -16, -8, wallH, wallT);
+  addWallWithDoorway(boxes, 'lab_east', 'z', 6, -16, -8, wallH, wallT);
+  addWallWithDoorway(boxes, 'lab_north', 'x', -16, -6, 6, wallH, wallT);
+
   // Props
   boxes.push(
-    // Security desk
     {
       id: 'prop_security_desk',
       x: -2.2,
@@ -302,7 +359,6 @@ export function createPhase1TestLevel(): LevelState {
       depth: 1.0,
       kind: 'prop',
     },
-    // Storage crates
     {
       id: 'prop_storage_crate_1',
       x: -12.2,
@@ -323,18 +379,16 @@ export function createPhase1TestLevel(): LevelState {
       depth: 1.0,
       kind: 'prop',
     },
-    // Low overhead duct/beam in Storage Room (player must crouch to pass underneath!)
     {
       id: 'beam_storage_duct',
       x: -11.0,
       y: 2.35,
       z: -6.0,
       width: 0.8,
-      height: 2.1, // bottom at 2.35 - 1.05 = 1.30m (standing 1.80m blocked, crouch 1.15m passes!)
+      height: 2.1,
       depth: 5.6,
       kind: 'beam',
     },
-    // Generator unit
     {
       id: 'prop_generator_unit',
       x: 12.2,
@@ -345,7 +399,6 @@ export function createPhase1TestLevel(): LevelState {
       depth: 2.6,
       kind: 'prop',
     },
-    // Corridor pillar
     {
       id: 'prop_corridor_pillar',
       x: 4.5,
@@ -356,7 +409,30 @@ export function createPhase1TestLevel(): LevelState {
       depth: 0.65,
       kind: 'prop',
     },
+    // Research Lab tables (create loopable cover)
+    {
+      id: 'prop_lab_table_w',
+      x: -2.8,
+      y: 0.45,
+      z: -12.0,
+      width: 1.4,
+      height: 0.9,
+      depth: 3.2,
+      kind: 'prop',
+    },
+    {
+      id: 'prop_lab_table_e',
+      x: 2.8,
+      y: 0.45,
+      z: -12.0,
+      width: 1.4,
+      height: 0.9,
+      depth: 3.2,
+      kind: 'prop',
+    },
   );
+
+  const hasGenKey = night.keycards.some((k) => k.id === 'key_gen');
 
   // Interactive Doors
   const doors: DoorDef[] = [
@@ -394,7 +470,23 @@ export function createPhase1TestLevel(): LevelState {
       height: 2.4,
       thickness: 0.14,
       isOpen: false,
+      requiredKeycardId: lockDoors && hasGenKey ? 'key_gen' : undefined,
+      locked: lockDoors && hasGenKey,
       collider: makeDoorCollider('door_generator', 8, -6, 'z', 1.6, 2.4, 0.14, false),
+    },
+    {
+      id: 'door_lab',
+      label: 'Research Lab Door',
+      x: 0,
+      z: -8,
+      axis: 'x',
+      width: 1.6,
+      height: 2.4,
+      thickness: 0.14,
+      isOpen: false,
+      requiredKeycardId: lockDoors ? 'key_lab' : undefined,
+      locked: lockDoors,
+      collider: makeDoorCollider('door_lab', 0, -8, 'x', 1.6, 2.4, 0.14, false),
     },
   ];
 
@@ -440,15 +532,24 @@ export function createPhase1TestLevel(): LevelState {
       z: -4.8,
       facing: 'east',
     },
+    {
+      id: 'switch_lab',
+      roomId: 'research_lab',
+      label: 'Research Lab Lights',
+      x: 1.25,
+      y: 1.35,
+      z: -8.18,
+      facing: 'north',
+    },
   ];
 
   const lightState = new LightStateManager();
   const powerGrid = new PowerGrid({
     maxFuel: 100,
     initialFuel: 100,
-    baseCapacityWatts: 900,
+    baseCapacityWatts: night.generatorCapacityWatts,
     baseIdleFuelDrain: 0.12,
-    fuelBurnPerKw: 1.15,
+    fuelBurnPerKw: night.fuelBurnPerKw,
   });
 
   const roomLights: RoomLightSource[] = rooms.map((room) => {
@@ -506,16 +607,125 @@ export function createPhase1TestLevel(): LevelState {
   });
   powerGrid.update(0);
 
+  // Seeded item placement (guaranteeing keycards never spawn behind the door they unlock!)
+  const itemRng = rng.fork('items');
+  const items: PickupItemDef[] = [];
+
+  // Lab Keycard candidates: Security Office or Storage Room
+  const labKeySpot = itemRng.pick([
+    { x: -2.2, y: 0.96, z: 1.2 }, // Security desk
+    { x: -12.4, y: 0.96, z: -3.5 }, // Storage crate 2
+    { x: -12.2, y: 1.26, z: -8.5 }, // Storage crate 1
+  ]);
+  items.push({
+    id: 'item_key_lab',
+    kind: 'keycard',
+    keycardId: 'key_lab',
+    label: 'Lab Keycard',
+    x: labKeySpot.x,
+    y: labKeySpot.y,
+    z: labKeySpot.z,
+    collected: false,
+  });
+
+  if (hasGenKey) {
+    const genKeySpot = itemRng.pick([
+      { x: -2.8, y: 0.96, z: -12.0 }, // Research Lab west table
+      { x: 2.8, y: 0.96, z: -12.0 }, // Research Lab east table
+    ]);
+    items.push({
+      id: 'item_key_gen',
+      kind: 'keycard',
+      keycardId: 'key_gen',
+      label: 'Generator Keycard',
+      x: genKeySpot.x,
+      y: genKeySpot.y,
+      z: genKeySpot.z,
+      collected: false,
+    });
+  }
+
+  const fusePool = shuffleWithRng(
+    [
+      { x: 2.6, y: 0.25, z: -2.5 }, // Security Office corner
+      { x: -6.5, y: 0.25, z: -4.8 }, // Main Corridor west
+      { x: -13.0, y: 0.25, z: -8.5 }, // Storage Room NW
+      { x: -9.5, y: 0.25, z: -3.2 }, // Storage Room SE
+      { x: -4.5, y: 0.25, z: -14.5 }, // Research Lab NW
+      { x: 4.5, y: 0.25, z: -14.5 }, // Research Lab NE
+    ],
+    itemRng,
+  );
+  for (let i = 0; i < night.requiredFuses; i++) {
+    const spot = fusePool[i];
+    if (!spot) continue;
+    items.push({
+      id: `item_fuse_${i + 1}`,
+      kind: 'fuse',
+      label: `Power Fuse #${i + 1}`,
+      x: spot.x,
+      y: spot.y,
+      z: spot.z,
+      collected: false,
+    });
+  }
+
+  const breaker = {
+    id: 'main_breaker',
+    label: 'Main Breaker Panel',
+    x: 10.5,
+    y: 1.4,
+    z: -2.2,
+    installedFuses: 0,
+    requiredFuses: night.requiredFuses,
+  };
+
+  const exit = {
+    id: 'exit_airlock',
+    label: 'Facility Exit Airlock',
+    x: 0,
+    y: 1.3,
+    z: -15.78,
+  };
+
+  const objectives = new ObjectiveManager(night, items, breaker, exit);
+
+  // Seeded entity spawns
+  const entityRng = rng.fork('entities');
+  const entitySpawns: EntitySpawns = {
+    stalker: night.entities.stalker
+      ? entityRng.pick([
+          { x: 10.5, z: -8.2 },
+          { x: 0, z: -14.0 },
+        ])
+      : null,
+    lurker: night.entities.lurker
+      ? entityRng.pick([
+          { x: -12.8, z: -3.2 },
+          { x: -4.8, z: -9.5 },
+        ])
+      : null,
+    mimic: night.entities.mimic
+      ? entityRng.pick([
+          { x: -6.2, z: -7.0 },
+          { x: 4.2, z: -10.0 },
+        ])
+      : null,
+    lightEater: night.entities.lightEater ? { x: 6.2, z: -7.0 } : null,
+  };
+
   const navGrid = new NavGrid({
     minX: -14.5,
     maxX: 15.5,
-    minZ: -10.5,
+    minZ: -16.5,
     maxZ: 4.5,
     cellSize: 0.5,
   });
   navGrid.bakeFromColliders(colliders, 0.3);
 
   return {
+    night,
+    seed,
     rooms,
     boxes,
     doors,
@@ -525,22 +735,36 @@ export function createPhase1TestLevel(): LevelState {
     navGrid,
     lightState,
     powerGrid,
+    objectives,
+    entitySpawns,
     spawn: { x: 0, z: 2.2, yaw: 0 },
   };
 }
 
 /**
- * Toggles a door open/closed and updates its collider, NavGrid walkability, light occluders, and power draw.
+ * Toggles a door open/closed (checking keycard lock if applicable)
+ * and updates its collider, NavGrid walkability, light occluders, and power draw.
  */
-export function toggleDoor(level: LevelState, doorId: string): DoorDef | null {
+export function toggleDoor(
+  level: LevelState,
+  doorId: string,
+): { door: DoorDef | null; lockedReason?: string } {
   const door = level.doors.find((d) => d.id === doorId);
-  if (!door) return null;
+  if (!door) return { door: null };
+
+  if (door.locked && door.requiredKeycardId) {
+    if (!level.objectives.hasKeycard(door.requiredKeycardId)) {
+      return { door: null, lockedReason: door.requiredKeycardId };
+    }
+    door.locked = false;
+  }
+
   door.isOpen = !door.isOpen;
   door.collider.active = !door.isOpen;
   level.powerGrid.setConsumerRequested(door.id, !door.isOpen);
   level.navGrid.bakeFromColliders(level.colliders, 0.3);
   level.lightState.updateOccluders(level.colliders);
-  return door;
+  return { door };
 }
 
 /**
