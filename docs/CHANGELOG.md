@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.0.9] - Phase 8: UI, Tutorial, and Accessibility
+- Added `GameSettings` (`src/ui/settings.ts`) with Graphics Quality, Mouse Sensitivity, Master Volume, Subtitles, Reduced Motion, and Flicker Reduction (photosensitivity-safe smooth dimming in `src/lighting/flashlight.ts`).
+- Added `MenuSystem` (`src/ui/menuSystem.ts`) with Main Menu, Pause Menu (auto-opens on pointer-lock release), Settings & Accessibility screen, Death/Retry screen with entity-specific survival hints, and Night Victory screen.
+- Added Night 1 onboarding `TutorialManager` (`src/ui/tutorialManager.ts`) and `SubtitlesOverlay` (`src/ui/subtitles.ts`).
+- Added unit tests in `tests/uiSettings.test.ts`.
+
 ## [0.0.8] - Phase 7: Audio and Atmosphere
 - Added procedural Web Audio API spatial sound engine (`src/audio/audioEngine.ts`) with HRTF `PannerNode` 3D positioning for Stalker/Lurker/Mimic/Light-eater movement, freeze static-cut tells, generator hum, footsteps, breathing, and interaction SFX.
 - Added dynamic tension drone music and pure spatial math helpers (`src/audio/spatialMath.ts`).
