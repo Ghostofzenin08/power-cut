@@ -5,6 +5,10 @@ import { InputManager, type InputSnapshot } from './core/input';
 import { SeededRandom } from './core/prng';
 import { SceneManager } from './core/sceneManager';
 import { PlayerController } from './entities/playerController';
+import { LightEater } from './entities/lightEater';
+import { Lurker } from './entities/lurker';
+import { Mimic } from './entities/mimic';
+import { LightEaterVisual, LurkerVisual, MimicVisual } from './entities/entityVisuals';
 import { Stalker } from './entities/stalker';
 import { StalkerVisual } from './entities/stalkerMesh';
 import { Flashlight } from './lighting/flashlight';
@@ -65,6 +69,21 @@ function bootstrap(): void {
   const stalker = new Stalker(stalkerSpawn);
   const stalkerVisual = new StalkerVisual();
   sceneManager.scene.add(stalkerVisual.group);
+
+  const lurkerSpawn = { x: -12.8, z: -3.2 };
+  const lurker = new Lurker(lurkerSpawn);
+  const lurkerVisual = new LurkerVisual();
+  sceneManager.scene.add(lurkerVisual.group);
+
+  const mimicSpawn = { x: -6.2, z: -7.0 };
+  const mimic = new Mimic(mimicSpawn);
+  const mimicVisual = new MimicVisual();
+  sceneManager.scene.add(mimicVisual.group);
+
+  const lightEaterSpawn = { x: 6.2, z: -7.0 };
+  const lightEater = new LightEater(lightEaterSpawn);
+  const lightEaterVisual = new LightEaterVisual();
+  sceneManager.scene.add(lightEaterVisual.group);
 
   const eventRng = new SeededRandom('power-cut-events');
 
@@ -140,6 +159,9 @@ function bootstrap(): void {
     player = new PlayerController(level.spawn, { headBobEnabled: true });
     flashlight = new Flashlight();
     stalker.reset(stalkerSpawn);
+    lurker.reset(lurkerSpawn);
+    mimic.reset(mimicSpawn);
+    lightEater.reset(lightEaterSpawn);
     caughtOverlay.classList.remove('visible');
     nextEventTimer = 35;
   };
@@ -218,12 +240,17 @@ function bootstrap(): void {
       if (latestInput.lightDebugTogglePressed) {
         lightDebugView.toggle();
       }
-      if (latestInput.restartPressed && stalker.getSnapshot().caughtPlayer) {
+      const anyCaught = (): boolean =>
+        stalker.getSnapshot().caughtPlayer ||
+        lurker.getSnapshot().caughtPlayer ||
+        mimic.getSnapshot().caughtPlayer;
+
+      if (latestInput.restartPressed && anyCaught()) {
         resetRun();
         return;
       }
 
-      if (stalker.getSnapshot().caughtPlayer) {
+      if (anyCaught()) {
         caughtOverlay.classList.add('visible');
         return;
       }
@@ -289,7 +316,14 @@ function bootstrap(): void {
       syncLightingFromPower(level);
 
       const beam = getCurrentFlashlightBeam();
-      stalker.update(dt, player.getFeetPosition(), level.navGrid, level.lightState, beam);
+      const feet = player.getFeetPosition();
+      const eye = player.getEyePosition();
+      const lookDir = player.getLookDirection();
+
+      stalker.update(dt, feet, level.navGrid, level.lightState, beam);
+      lurker.update(dt, feet, level.navGrid, level.lightState, beam);
+      mimic.update(dt, feet, eye, lookDir, level.colliders, level.navGrid, level.lightState, beam);
+      lightEater.update(dt, level.navGrid, level.lightState, level.powerGrid, beam);
 
       builtLevel.update(dt, latestPower.lightDimFactor);
       lightDebugView.update(level.lightState, level.navGrid, beam);
@@ -311,6 +345,12 @@ function bootstrap(): void {
 
       const stalkerSnap = stalker.getSnapshot(alpha);
       stalkerVisual.sync(stalkerSnap, simTime);
+      const lurkerSnap = lurker.getSnapshot(alpha);
+      lurkerVisual.sync(lurkerSnap, simTime);
+      const mimicSnap = mimic.getSnapshot(alpha);
+      mimicVisual.sync(mimicSnap, simTime);
+      const lightEaterSnap = lightEater.getSnapshot(alpha);
+      lightEaterVisual.sync(lightEaterSnap, simTime);
 
       sceneManager.render();
 
@@ -335,6 +375,7 @@ function bootstrap(): void {
         lightDebugOn: lightDebugView.isVisible(),
         stalkerState: stalkerSnap.state,
         stalkerDist,
+        entitiesSummary: `Lurker:${lurkerSnap.state} | Mimic:${mimicSnap.state} | Eater:${lightEaterSnap.state}`,
       });
     },
   });
