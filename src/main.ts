@@ -4,11 +4,11 @@ import { GameLoop } from './core/gameLoop';
 import { InputManager, type InputSnapshot } from './core/input';
 import { SeededRandom } from './core/prng';
 import { SceneManager } from './core/sceneManager';
-import { PlayerController } from './entities/playerController';
+import { LightEaterVisual, LurkerVisual, MimicVisual } from './entities/entityVisuals';
 import { LightEater } from './entities/lightEater';
 import { Lurker } from './entities/lurker';
 import { Mimic } from './entities/mimic';
-import { LightEaterVisual, LurkerVisual, MimicVisual } from './entities/entityVisuals';
+import { PlayerController } from './entities/playerController';
 import { Stalker } from './entities/stalker';
 import { StalkerVisual } from './entities/stalkerMesh';
 import { Flashlight } from './lighting/flashlight';
@@ -16,10 +16,11 @@ import { LightDebugView } from './lighting/lightDebugView';
 import type { FlashlightBeam } from './lighting/lightStateManager';
 import { DebugOverlay } from './ui/debugOverlay';
 import { InteractPrompt } from './ui/interactPrompt';
+import { ObjectivesHud } from './ui/objectivesHud';
 import { PowerHud } from './ui/powerHud';
 import { buildLevelScene } from './world/levelBuilder';
 import {
-  createPhase1TestLevel,
+  createFacilityLevel,
   syncLightingFromPower,
   toggleDoor,
   type LevelState,
@@ -39,10 +40,20 @@ function findCurrentRoomName(level: LevelState, x: number, z: number): string {
 }
 
 type TargetedInteractable =
-  | { kind: 'door'; doorId: string; label: string; isOpen: boolean }
+  | {
+      kind: 'door';
+      doorId: string;
+      label: string;
+      isOpen: boolean;
+      locked?: boolean;
+      requiredKeycardId?: string;
+    }
   | { kind: 'switch'; roomId: string; label: string; isOn: boolean }
   | { kind: 'terminal'; terminalId: string; label: string; isOn: boolean }
-  | { kind: 'generator'; label: string };
+  | { kind: 'generator'; label: string }
+  | { kind: 'pickup'; itemId: string; label: string }
+  | { kind: 'breaker'; label: string }
+  | { kind: 'exit'; label: string };
 
 function bootstrap(): void {
   const container = document.getElementById('app');
@@ -55,8 +66,10 @@ function bootstrap(): void {
   const debugOverlay = new DebugOverlay();
   const interactPrompt = new InteractPrompt();
   const powerHud = new PowerHud();
+  const objectivesHud = new ObjectivesHud();
 
-  let level = createPhase1TestLevel();
+  let currentNight = 1;
+  let level = createFacilityLevel(currentNight, 'power-cut-shift');
   let builtLevel = buildLevelScene(level);
   sceneManager.scene.add(builtLevel.group);
 
@@ -65,25 +78,28 @@ function bootstrap(): void {
 
   let player = new PlayerController(level.spawn, { headBobEnabled: true });
   let flashlight = new Flashlight();
-  const stalkerSpawn = { x: 10.5, z: -8.2 };
-  const stalker = new Stalker(stalkerSpawn);
+
+  let stalker: Stalker | null = level.entitySpawns.stalker
+    ? new Stalker(level.entitySpawns.stalker)
+    : null;
+  let lurker: Lurker | null = level.entitySpawns.lurker
+    ? new Lurker(level.entitySpawns.lurker)
+    : null;
+  let mimic: Mimic | null = level.entitySpawns.mimic ? new Mimic(level.entitySpawns.mimic) : null;
+  let lightEater: LightEater | null = level.entitySpawns.lightEater
+    ? new LightEater(level.entitySpawns.lightEater)
+    : null;
+
   const stalkerVisual = new StalkerVisual();
-  sceneManager.scene.add(stalkerVisual.group);
-
-  const lurkerSpawn = { x: -12.8, z: -3.2 };
-  const lurker = new Lurker(lurkerSpawn);
   const lurkerVisual = new LurkerVisual();
-  sceneManager.scene.add(lurkerVisual.group);
-
-  const mimicSpawn = { x: -6.2, z: -7.0 };
-  const mimic = new Mimic(mimicSpawn);
   const mimicVisual = new MimicVisual();
-  sceneManager.scene.add(mimicVisual.group);
-
-  const lightEaterSpawn = { x: 6.2, z: -7.0 };
-  const lightEater = new LightEater(lightEaterSpawn);
   const lightEaterVisual = new LightEaterVisual();
-  sceneManager.scene.add(lightEaterVisual.group);
+  sceneManager.scene.add(
+    stalkerVisual.group,
+    lurkerVisual.group,
+    mimicVisual.group,
+    lightEaterVisual.group,
+  );
 
   const eventRng = new SeededRandom('power-cut-events');
 
@@ -93,11 +109,19 @@ function bootstrap(): void {
   const caughtTitle = document.createElement('h2');
   caughtTitle.textContent = 'CAUGHT IN THE DARK';
   const caughtSub = document.createElement('p');
-  caughtSub.textContent = 'Press [R] to restart';
+  caughtSub.textContent = 'Press [R] to retry this night';
   caughtOverlay.append(caughtTitle, caughtSub);
   document.body.appendChild(caughtOverlay);
 
-  // Three.js SpotLight for player flashlight (2nd and final shadow-casting light)
+  // Victory overlay
+  const victoryOverlay = document.createElement('div');
+  victoryOverlay.className = 'victory-overlay';
+  const victoryTitle = document.createElement('h2');
+  const victorySub = document.createElement('p');
+  victoryOverlay.append(victoryTitle, victorySub);
+  document.body.appendChild(victoryOverlay);
+
+  // Player flashlight SpotLight
   const spotLight = new THREE.SpotLight(
     0xfff4dc,
     0,
@@ -139,17 +163,18 @@ function bootstrap(): void {
   let latestInput: InputSnapshot = inputManager.consumeSnapshot(0);
   let smoothedFps = 60;
   let smoothedFrameMs = 16.67;
-  let nextEventTimer = 35;
+  let nextEventTimer = level.night.eventMaxSeconds;
   let testEventCycle = 0;
   let simTime = 0;
 
-  const resetRun = (): void => {
+  const loadNight = (nightNumber: number): void => {
+    currentNight = nightNumber;
     sceneManager.scene.remove(builtLevel.group);
     builtLevel.dispose();
     sceneManager.scene.remove(lightDebugView.mesh);
     lightDebugView.dispose();
 
-    level = createPhase1TestLevel();
+    level = createFacilityLevel(currentNight, 'power-cut-shift');
     builtLevel = buildLevelScene(level);
     sceneManager.scene.add(builtLevel.group);
 
@@ -158,13 +183,29 @@ function bootstrap(): void {
 
     player = new PlayerController(level.spawn, { headBobEnabled: true });
     flashlight = new Flashlight();
-    stalker.reset(stalkerSpawn);
-    lurker.reset(lurkerSpawn);
-    mimic.reset(mimicSpawn);
-    lightEater.reset(lightEaterSpawn);
+
+    stalker = level.entitySpawns.stalker ? new Stalker(level.entitySpawns.stalker) : null;
+    lurker = level.entitySpawns.lurker ? new Lurker(level.entitySpawns.lurker) : null;
+    mimic = level.entitySpawns.mimic ? new Mimic(level.entitySpawns.mimic) : null;
+    lightEater = level.entitySpawns.lightEater
+      ? new LightEater(level.entitySpawns.lightEater)
+      : null;
+
+    stalkerVisual.group.visible = stalker !== null;
+    lurkerVisual.group.visible = lurker !== null;
+    mimicVisual.group.visible = mimic !== null;
+    lightEaterVisual.group.visible = lightEater !== null;
+
     caughtOverlay.classList.remove('visible');
-    nextEventTimer = 35;
+    victoryOverlay.classList.remove('visible');
+    nextEventTimer = eventRng.range(level.night.eventMinSeconds, level.night.eventMaxSeconds);
   };
+
+  // Sync initial visibility
+  stalkerVisual.group.visible = stalker !== null;
+  lurkerVisual.group.visible = lurker !== null;
+  mimicVisual.group.visible = mimic !== null;
+  lightEaterVisual.group.visible = lightEater !== null;
 
   const getTargetedInteractable = (): TargetedInteractable | null => {
     const eye = player.getEyePosition();
@@ -182,13 +223,21 @@ function bootstrap(): void {
       doorId?: string;
       roomId?: string;
       terminalId?: string;
+      itemId?: string;
       label?: string;
     };
 
     if (data.interactableType === 'door' && data.doorId) {
       const door = level.doors.find((d) => d.id === data.doorId);
       if (!door) return null;
-      return { kind: 'door', doorId: door.id, label: door.label, isOpen: door.isOpen };
+      return {
+        kind: 'door',
+        doorId: door.id,
+        label: door.label,
+        isOpen: door.isOpen,
+        locked: door.locked,
+        requiredKeycardId: door.requiredKeycardId,
+      };
     }
 
     if (data.interactableType === 'switch' && data.roomId) {
@@ -217,6 +266,18 @@ function bootstrap(): void {
       return { kind: 'generator', label: data.label ?? 'Emergency Generator' };
     }
 
+    if (data.interactableType === 'pickup' && data.itemId) {
+      return { kind: 'pickup', itemId: data.itemId, label: data.label ?? 'Item' };
+    }
+
+    if (data.interactableType === 'breaker') {
+      return { kind: 'breaker', label: data.label ?? 'Main Breaker' };
+    }
+
+    if (data.interactableType === 'exit') {
+      return { kind: 'exit', label: data.label ?? 'Exit Airlock' };
+    }
+
     return null;
   };
 
@@ -240,18 +301,34 @@ function bootstrap(): void {
       if (latestInput.lightDebugTogglePressed) {
         lightDebugView.toggle();
       }
-      const anyCaught = (): boolean =>
-        stalker.getSnapshot().caughtPlayer ||
-        lurker.getSnapshot().caughtPlayer ||
-        mimic.getSnapshot().caughtPlayer;
 
-      if (latestInput.restartPressed && anyCaught()) {
-        resetRun();
+      const objSnap = level.objectives.getSnapshot();
+      const anyCaught =
+        (stalker?.getSnapshot().caughtPlayer ?? false) ||
+        (lurker?.getSnapshot().caughtPlayer ?? false) ||
+        (mimic?.getSnapshot().caughtPlayer ?? false);
+
+      if (objSnap.shiftComplete) {
+        victoryTitle.textContent = `NIGHT ${currentNight} SURVIVED`;
+        victorySub.textContent =
+          currentNight < 4
+            ? 'Press [Enter] for Next Night or [R] to replay'
+            : 'All 4 Nights Complete! Press [R] to restart from Night 1';
+        victoryOverlay.classList.add('visible');
+
+        if (latestInput.nextNightPressed && currentNight < 4) {
+          loadNight(currentNight + 1);
+        } else if (latestInput.restartPressed) {
+          loadNight(currentNight < 4 ? currentNight : 1);
+        }
         return;
       }
 
-      if (anyCaught()) {
+      if (anyCaught) {
         caughtOverlay.classList.add('visible');
+        if (latestInput.restartPressed) {
+          loadNight(currentNight);
+        }
         return;
       }
 
@@ -271,7 +348,7 @@ function bootstrap(): void {
 
       nextEventTimer -= dt;
       if (nextEventTimer <= 0) {
-        nextEventTimer = eventRng.range(28, 45);
+        nextEventTimer = eventRng.range(level.night.eventMinSeconds, level.night.eventMaxSeconds);
         level.powerGrid.triggerEvent(eventRng.chance(0.5) ? 'brownout' : 'surge', 8);
       }
 
@@ -282,9 +359,19 @@ function bootstrap(): void {
       const targeted = getTargetedInteractable();
       if (targeted) {
         if (targeted.kind === 'door') {
-          interactPrompt.setPrompt(`[E] ${targeted.isOpen ? 'Close' : 'Open'} ${targeted.label}`);
-          if (latestInput.interactPressed) {
-            toggleDoor(level, targeted.doorId);
+          if (
+            targeted.locked &&
+            targeted.requiredKeycardId &&
+            !level.objectives.hasKeycard(targeted.requiredKeycardId)
+          ) {
+            interactPrompt.setPrompt(
+              `LOCKED — Requires ${targeted.requiredKeycardId === 'key_lab' ? 'Lab Keycard' : 'Generator Keycard'}`,
+            );
+          } else {
+            interactPrompt.setPrompt(`[E] ${targeted.isOpen ? 'Close' : 'Open'} ${targeted.label}`);
+            if (latestInput.interactPressed) {
+              toggleDoor(level, targeted.doorId);
+            }
           }
         } else if (targeted.kind === 'switch') {
           const disabledHint = latestPower.isBlackout ? ' (NO POWER)' : '';
@@ -302,10 +389,40 @@ function bootstrap(): void {
           if (latestInput.interactPressed) {
             level.powerGrid.setConsumerRequested(targeted.terminalId, !targeted.isOn);
           }
-        } else {
+        } else if (targeted.kind === 'generator') {
           interactPrompt.setPrompt(`[E] Refuel ${targeted.label} (+30%)`);
           if (latestInput.interactPressed) {
             level.powerGrid.refuel(30);
+          }
+        } else if (targeted.kind === 'pickup') {
+          interactPrompt.setPrompt(`[E] Pick up ${targeted.label}`);
+          if (latestInput.interactPressed) {
+            level.objectives.collectItem(targeted.itemId);
+          }
+        } else if (targeted.kind === 'breaker') {
+          const bSnap = level.objectives.getSnapshot();
+          if (bSnap.breakerRestored) {
+            interactPrompt.setPrompt(`Main Breaker Restored — Head to Exit Airlock!`);
+          } else if (bSnap.carriedFuses > 0) {
+            interactPrompt.setPrompt(
+              `[E] Install Fuse(s) (${bSnap.installedFuses}/${bSnap.requiredFuses})`,
+            );
+            if (latestInput.interactPressed) {
+              level.objectives.insertFusesIntoBreaker();
+            }
+          } else {
+            interactPrompt.setPrompt(
+              `Breaker (${bSnap.installedFuses}/${bSnap.requiredFuses} Fuses) — Find Fuses`,
+            );
+          }
+        } else {
+          if (objSnap.exitUnlocked) {
+            interactPrompt.setPrompt(`[E] Escape via ${targeted.label}`);
+            if (latestInput.interactPressed) {
+              level.objectives.tryExit();
+            }
+          } else {
+            interactPrompt.setPrompt(`Exit Unpowered — Restore Main Breaker in Generator Bay`);
           }
         }
       } else {
@@ -320,14 +437,15 @@ function bootstrap(): void {
       const eye = player.getEyePosition();
       const lookDir = player.getLookDirection();
 
-      stalker.update(dt, feet, level.navGrid, level.lightState, beam);
-      lurker.update(dt, feet, level.navGrid, level.lightState, beam);
-      mimic.update(dt, feet, eye, lookDir, level.colliders, level.navGrid, level.lightState, beam);
-      lightEater.update(dt, level.navGrid, level.lightState, level.powerGrid, beam);
+      stalker?.update(dt, feet, level.navGrid, level.lightState, beam);
+      lurker?.update(dt, feet, level.navGrid, level.lightState, beam);
+      mimic?.update(dt, feet, eye, lookDir, level.colliders, level.navGrid, level.lightState, beam);
+      lightEater?.update(dt, level.navGrid, level.lightState, level.powerGrid, beam);
 
-      builtLevel.update(dt, latestPower.lightDimFactor);
+      builtLevel.update(dt, latestPower.lightDimFactor, simTime);
       lightDebugView.update(level.lightState, level.navGrid, beam);
       powerHud.update(latestPower, flashlight.batteryPercent, flashlight.isOn);
+      objectivesHud.update(level.objectives.getSnapshot(), level.night);
     },
     onRender: (alpha: number, frameDt: number) => {
       const pose = player.getInterpolatedPose(alpha);
@@ -343,14 +461,11 @@ function bootstrap(): void {
       spotLight.target.position.set(pose.x + lookX * 4, pose.y + lookY * 4, pose.z + lookZ * 4);
       spotLight.intensity = flashlight.isOn ? 18 * flashlight.intensity : 0;
 
-      const stalkerSnap = stalker.getSnapshot(alpha);
-      stalkerVisual.sync(stalkerSnap, simTime);
-      const lurkerSnap = lurker.getSnapshot(alpha);
-      lurkerVisual.sync(lurkerSnap, simTime);
-      const mimicSnap = mimic.getSnapshot(alpha);
-      mimicVisual.sync(mimicSnap, simTime);
-      const lightEaterSnap = lightEater.getSnapshot(alpha);
-      lightEaterVisual.sync(lightEaterSnap, simTime);
+      const stalkerSnap = stalker?.getSnapshot(alpha);
+      if (stalkerSnap) stalkerVisual.sync(stalkerSnap, simTime);
+      if (lurker) lurkerVisual.sync(lurker.getSnapshot(alpha), simTime);
+      if (mimic) mimicVisual.sync(mimic.getSnapshot(alpha), simTime);
+      if (lightEater) lightEaterVisual.sync(lightEater.getSnapshot(alpha), simTime);
 
       sceneManager.render();
 
@@ -360,7 +475,9 @@ function bootstrap(): void {
       smoothedFrameMs = lerp(smoothedFrameMs, instFrameMs, 0.1);
 
       const feet = player.getFeetPosition();
-      const stalkerDist = Math.hypot(stalkerSnap.x - feet.x, stalkerSnap.z - feet.z);
+      const stalkerDist = stalkerSnap
+        ? Math.hypot(stalkerSnap.x - feet.x, stalkerSnap.z - feet.z)
+        : undefined;
       debugOverlay.update({
         fps: smoothedFps,
         frameMs: smoothedFrameMs,
@@ -373,9 +490,9 @@ function bootstrap(): void {
         flashlightOn: flashlight.isOn,
         flashlightBattery: flashlight.batteryPercent,
         lightDebugOn: lightDebugView.isVisible(),
-        stalkerState: stalkerSnap.state,
+        stalkerState: stalkerSnap?.state ?? 'OFF',
         stalkerDist,
-        entitiesSummary: `Lurker:${lurkerSnap.state} | Mimic:${mimicSnap.state} | Eater:${lightEaterSnap.state}`,
+        entitiesSummary: `Night:${currentNight} | L:${lurker ? lurker.getSnapshot().state : 'off'} | M:${mimic ? mimic.getSnapshot().state : 'off'} | E:${lightEater ? lightEater.getSnapshot().state : 'off'}`,
       });
     },
   });
