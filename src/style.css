@@ -190,3 +190,43 @@ body,
   font-size: 32px;
   letter-spacing: 0.14em;
 }
+
+.objectives-hud {
+  position: fixed;
+  top: 176px;
+  right: 12px;
+  width: 240px;
+  padding: 10px 12px;
+  background: rgba(8, 12, 18, 0.8);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 6px;
+  color: #cbd5e1;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.victory-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(6, 40, 24, 0.68);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 12px;
+  color: #dcfce7;
+  z-index: 40;
+  pointer-events: none;
+}
+
+.victory-overlay.visible {
+  display: flex;
+}
+
+.victory-overlay h2 {
+  font-size: 30px;
+  letter-spacing: 0.12em;
+}
