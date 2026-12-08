@@ -18,6 +18,8 @@ function makeInput(overrides: Partial<InputSnapshot> = {}): InputSnapshot {
     debugTogglePressed: false,
     lightDebugTogglePressed: false,
     powerEventTestPressed: false,
+    postProcessTogglePressed: false,
+    muteTogglePressed: false,
     pointerLocked: true,
     gamepadConnected: false,
     touchActive: false,
