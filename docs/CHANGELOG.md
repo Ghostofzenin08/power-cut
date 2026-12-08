@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.0.4] - Phase 3: Power System
+- Added pure `PowerGrid` simulation (`src/power/powerGrid.ts`) with generator fuel burn, consumer registration, deterministic priority load-shedding (`terminal -> light -> door`), brownout/surge events, and total blackout behavior.
+- Integrated `PowerGrid` into `LevelState` and `levelBuilder.ts` with powered room lights, powered doors, an interactive Security Terminal, and an interactive Emergency Generator (`[E]` to refuel).
+- Added top-right `PowerHud` (`src/ui/powerHud.ts`) showing Generator Fuel, Power Load (W), Flashlight Battery, and Brownout/Surge/Blackout alerts.
+- Added `F6` test hotkey to cycle Brownout, Surge, and Blackout states alongside natural seeded events.
+- Added unit tests in `tests/power.test.ts`.
+
+## [0.0.3] - Phase 2: Lighting System
+- Added deterministic `Flashlight` simulation (`src/lighting/flashlight.ts`) with battery drain, low-battery flicker, and 0% shutoff.
+- Added `LightStateManager` (`src/lighting/lightStateManager.ts`) evaluating room light zones and flashlight cones with AABB line-of-sight occlusion.
+- Added per-room wall light switches (`LightSwitchDef`) and synced `PointLight` + emissive fixture/LED visuals in `src/world/levelBuilder.ts`.
+- Added player `SpotLight` flashlight (`[F]` toggle) and darker horror fog ambience (`FogExp2` + low `HemisphereLight`), keeping shadow-casting lights capped at 2.
+- Added single-draw-call `InstancedMesh` lit/unlit debug visualizer (`src/lighting/lightDebugView.ts`, toggled with `F4`).
+- Added unit tests in `tests/lighting.test.ts`.
+
 ## [0.0.2] - Phase 1: Player and Environment
 - Added pure AABB collision resolution (`resolveHorizontalCollision`, `canOccupyHeight`, `raycastColliders`) in `src/world/collision.ts`.
 - Added 2D `NavGrid` (`src/world/navGrid.ts`) baked from level colliders and dynamically updated on door toggles.
