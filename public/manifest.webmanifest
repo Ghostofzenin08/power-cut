@@ -1,0 +1,18 @@
+{
+  "name": "Power Cut",
+  "short_name": "Power Cut",
+  "description": "First-person survival horror: threats freeze in light and hunt in darkness.",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#04060a",
+  "theme_color": "#04060a",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
