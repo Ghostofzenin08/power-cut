@@ -10,6 +10,8 @@ export interface InputSnapshot {
   interactPressed: boolean;
   flashlightPressed: boolean;
   debugTogglePressed: boolean;
+  lightDebugTogglePressed: boolean;
+  powerEventTestPressed: boolean;
   pointerLocked: boolean;
   gamepadConnected: boolean;
   touchActive: boolean;
@@ -61,6 +63,8 @@ export class InputManager {
   private interactQueued = false;
   private flashlightQueued = false;
   private debugToggleQueued = false;
+  private lightDebugToggleQueued = false;
+  private powerEventTestQueued = false;
   private pointerLocked = false;
 
   // Touch state
@@ -175,6 +179,8 @@ export class InputManager {
       interactPressed: this.interactQueued,
       flashlightPressed: this.flashlightQueued,
       debugTogglePressed: this.debugToggleQueued,
+      lightDebugTogglePressed: this.lightDebugToggleQueued,
+      powerEventTestPressed: this.powerEventTestQueued,
       pointerLocked: this.pointerLocked,
       gamepadConnected,
       touchActive: this.touchEnabled && (this.moveTouchId !== null || this.lookTouchId !== null),
@@ -183,6 +189,8 @@ export class InputManager {
     this.interactQueued = false;
     this.flashlightQueued = false;
     this.debugToggleQueued = false;
+    this.lightDebugToggleQueued = false;
+    this.powerEventTestQueued = false;
 
     return snapshot;
   }
@@ -281,6 +289,14 @@ export class InputManager {
       case 'F3':
         e.preventDefault();
         if (!e.repeat) this.debugToggleQueued = true;
+        break;
+      case 'F4':
+        e.preventDefault();
+        if (!e.repeat) this.lightDebugToggleQueued = true;
+        break;
+      case 'F6':
+        e.preventDefault();
+        if (!e.repeat) this.powerEventTestQueued = true;
         break;
       default:
         break;
