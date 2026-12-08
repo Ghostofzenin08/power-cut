@@ -25,11 +25,12 @@ export interface DebugMetrics {
  */
 export class DebugOverlay {
   private readonly root: HTMLDivElement;
-  private visible = true;
+  private visible = false;
 
   constructor() {
     this.root = document.createElement('div');
     this.root.className = 'debug-overlay';
+    this.root.style.display = 'none';
     document.body.appendChild(this.root);
   }
 
