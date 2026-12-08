@@ -19,8 +19,12 @@ import { LightDebugView } from './lighting/lightDebugView';
 import type { FlashlightBeam } from './lighting/lightStateManager';
 import { DebugOverlay } from './ui/debugOverlay';
 import { InteractPrompt } from './ui/interactPrompt';
+import { MenuSystem } from './ui/menuSystem';
 import { ObjectivesHud } from './ui/objectivesHud';
 import { PowerHud } from './ui/powerHud';
+import { loadSettings, saveSettings, type GameSettings } from './ui/settings';
+import { SubtitlesOverlay } from './ui/subtitles';
+import { TutorialManager } from './ui/tutorialManager';
 import type { Vec3Like } from './world/collision';
 import { buildLevelScene } from './world/levelBuilder';
 import {
@@ -65,6 +69,8 @@ function bootstrap(): void {
     throw new Error('Missing #app mount element');
   }
 
+  let settings: GameSettings = loadSettings();
+
   const sceneManager = new SceneManager(container);
   const postProcess = new PostProcessPipeline(
     sceneManager.renderer,
@@ -81,6 +87,8 @@ function bootstrap(): void {
   const interactPrompt = new InteractPrompt();
   const powerHud = new PowerHud();
   const objectivesHud = new ObjectivesHud();
+  const subtitles = new SubtitlesOverlay();
+  const tutorial = new TutorialManager(true);
 
   let currentNight = 1;
   let level = createFacilityLevel(currentNight, 'power-cut-shift');
@@ -90,8 +98,12 @@ function bootstrap(): void {
   let lightDebugView = new LightDebugView(level.navGrid);
   sceneManager.scene.add(lightDebugView.mesh);
 
-  let player = new PlayerController(level.spawn, { headBobEnabled: true });
+  let player = new PlayerController(level.spawn, {
+    headBobEnabled: !settings.reducedMotion,
+    sensitivity: 0.0022 * settings.sensitivity,
+  });
   let flashlight = new Flashlight();
+  flashlight.flickerReduction = settings.flickerReduction;
 
   let stalker: Stalker | null = level.entitySpawns.stalker
     ? new Stalker(level.entitySpawns.stalker)
@@ -117,22 +129,6 @@ function bootstrap(): void {
 
   const eventRng = new SeededRandom('power-cut-events');
 
-  const caughtOverlay = document.createElement('div');
-  caughtOverlay.className = 'caught-overlay';
-  const caughtTitle = document.createElement('h2');
-  caughtTitle.textContent = 'CAUGHT IN THE DARK';
-  const caughtSub = document.createElement('p');
-  caughtSub.textContent = 'Press [R] to retry this night';
-  caughtOverlay.append(caughtTitle, caughtSub);
-  document.body.appendChild(caughtOverlay);
-
-  const victoryOverlay = document.createElement('div');
-  victoryOverlay.className = 'victory-overlay';
-  const victoryTitle = document.createElement('h2');
-  const victorySub = document.createElement('p');
-  victoryOverlay.append(victoryTitle, victorySub);
-  document.body.appendChild(victoryOverlay);
-
   const spotLight = new THREE.SpotLight(
     0xfff4dc,
     0,
@@ -149,33 +145,20 @@ function bootstrap(): void {
   sceneManager.scene.add(spotLight);
   sceneManager.scene.add(spotLight.target);
 
-  const lockBanner = document.createElement('button');
-  lockBanner.type = 'button';
-  lockBanner.className = 'lock-banner';
-  lockBanner.textContent = 'Click to lock mouse (E interact, F flashlight, M mute, F7 PostFX)';
-  const unlockAudioAndLock = (): void => {
-    audio.resume();
-    inputManager.requestPointerLock();
+  const applySettings = (next: GameSettings): void => {
+    settings = next;
+    saveSettings(next);
+    sceneManager.setQuality(next.quality);
+    player.sensitivity = 0.0022 * next.sensitivity;
+    player.headBobEnabled = !next.reducedMotion;
+    flashlight.flickerReduction = next.flickerReduction;
+    audio.setVolume(next.volume / 100);
+    subtitles.setEnabled(next.subtitles);
+    postProcess.setOptions({
+      grain: next.quality !== 'low',
+      chromaticAberration: !next.reducedMotion,
+    });
   };
-  lockBanner.addEventListener('click', unlockAudioAndLock);
-  sceneManager.domElement.addEventListener('click', unlockAudioAndLock);
-  window.addEventListener(
-    'keydown',
-    () => {
-      audio.resume();
-    },
-    { once: true },
-  );
-  document.body.appendChild(lockBanner);
-
-  inputManager.onPointerLockChange((locked) => {
-    lockBanner.style.display = locked ? 'none' : 'block';
-  });
-
-  const raycaster = new THREE.Raycaster();
-  raycaster.far = 2.6;
-  const rayOrigin = new THREE.Vector3();
-  const rayDir = new THREE.Vector3();
 
   let latestInput: InputSnapshot = inputManager.consumeSnapshot(0);
   let smoothedFps = 60;
@@ -185,14 +168,18 @@ function bootstrap(): void {
   let simTime = 0;
   let muted = false;
   let currentTension = 0;
-
-  // Audio timers
   let footstepTimer = 0;
   let breathTimer = 0;
   let entityStepTimer = 0;
   let prevStalkerState = '';
   let prevLurkerState = '';
   let prevMimicState = '';
+  let prevEvent = 'none';
+  let prevBlackout = false;
+  let tutMoved = false;
+  let tutFlashlight = false;
+  let tutInteracted = false;
+  let tutFroze = false;
 
   const loadNight = (nightNumber: number): void => {
     currentNight = nightNumber;
@@ -208,8 +195,12 @@ function bootstrap(): void {
     lightDebugView = new LightDebugView(level.navGrid);
     sceneManager.scene.add(lightDebugView.mesh);
 
-    player = new PlayerController(level.spawn, { headBobEnabled: true });
+    player = new PlayerController(level.spawn, {
+      headBobEnabled: !settings.reducedMotion,
+      sensitivity: 0.0022 * settings.sensitivity,
+    });
     flashlight = new Flashlight();
+    flashlight.flickerReduction = settings.flickerReduction;
 
     stalker = level.entitySpawns.stalker ? new Stalker(level.entitySpawns.stalker) : null;
     lurker = level.entitySpawns.lurker ? new Lurker(level.entitySpawns.lurker) : null;
@@ -223,18 +214,71 @@ function bootstrap(): void {
     mimicVisual.group.visible = mimic !== null;
     lightEaterVisual.group.visible = lightEater !== null;
 
-    caughtOverlay.classList.remove('visible');
-    victoryOverlay.classList.remove('visible');
     nextEventTimer = eventRng.range(level.night.eventMinSeconds, level.night.eventMaxSeconds);
     prevStalkerState = '';
     prevLurkerState = '';
     prevMimicState = '';
+    prevEvent = 'none';
+    prevBlackout = false;
+    tutorial.reset(currentNight === 1);
   };
 
+  const menu = new MenuSystem(settings, {
+    onStartNewGame: () => {
+      audio.resume();
+      loadNight(1);
+      menu.showNone();
+      inputManager.requestPointerLock();
+    },
+    onResume: () => {
+      audio.resume();
+      menu.showNone();
+      inputManager.requestPointerLock();
+    },
+    onRestartNight: () => {
+      audio.resume();
+      loadNight(currentNight);
+      menu.showNone();
+      inputManager.requestPointerLock();
+    },
+    onNextNight: () => {
+      audio.resume();
+      loadNight(Math.min(4, currentNight + 1));
+      menu.showNone();
+      inputManager.requestPointerLock();
+    },
+    onQuitToMain: () => {
+      if (document.pointerLockElement) {
+        document.exitPointerLock();
+      }
+      menu.showMain();
+    },
+    onSettingsChange: applySettings,
+  });
+
+  applySettings(settings);
   stalkerVisual.group.visible = stalker !== null;
   lurkerVisual.group.visible = lurker !== null;
   mimicVisual.group.visible = mimic !== null;
   lightEaterVisual.group.visible = lightEater !== null;
+
+  sceneManager.domElement.addEventListener('click', () => {
+    if (menu.screen === 'none') {
+      audio.resume();
+      inputManager.requestPointerLock();
+    }
+  });
+
+  inputManager.onPointerLockChange((locked) => {
+    if (!locked && menu.screen === 'none') {
+      menu.showPause();
+    }
+  });
+
+  const raycaster = new THREE.Raycaster();
+  raycaster.far = 2.6;
+  const rayOrigin = new THREE.Vector3();
+  const rayDir = new THREE.Vector3();
 
   const getTargetedInteractable = (): TargetedInteractable | null => {
     const eye = player.getEyePosition();
@@ -268,7 +312,6 @@ function bootstrap(): void {
         requiredKeycardId: door.requiredKeycardId,
       };
     }
-
     if (data.interactableType === 'switch' && data.roomId) {
       const consumer = level.powerGrid.getConsumer(`light_${data.roomId}`);
       if (!consumer) return null;
@@ -279,7 +322,6 @@ function bootstrap(): void {
         isOn: consumer.requestedOn,
       };
     }
-
     if (data.interactableType === 'terminal' && data.terminalId) {
       const consumer = level.powerGrid.getConsumer(data.terminalId);
       if (!consumer) return null;
@@ -290,7 +332,6 @@ function bootstrap(): void {
         isOn: consumer.requestedOn,
       };
     }
-
     if (data.interactableType === 'generator') {
       return { kind: 'generator', label: data.label ?? 'Emergency Generator' };
     }
@@ -303,7 +344,6 @@ function bootstrap(): void {
     if (data.interactableType === 'exit') {
       return { kind: 'exit', label: data.label ?? 'Exit Airlock' };
     }
-
     return null;
   };
 
@@ -329,39 +369,36 @@ function bootstrap(): void {
         audio.setMuted(muted);
       }
 
-      const objSnap = level.objectives.getSnapshot();
-      const anyCaught =
-        (stalker?.getSnapshot().caughtPlayer ?? false) ||
-        (lurker?.getSnapshot().caughtPlayer ?? false) ||
-        (mimic?.getSnapshot().caughtPlayer ?? false);
-
-      if (objSnap.shiftComplete) {
-        victoryTitle.textContent = `NIGHT ${currentNight} SURVIVED`;
-        victorySub.textContent =
-          currentNight < 4
-            ? 'Press [Enter] for Next Night or [R] to replay'
-            : 'All 4 Nights Complete! Press [R] to restart from Night 1';
-        victoryOverlay.classList.add('visible');
-
-        if (latestInput.nextNightPressed && currentNight < 4) {
-          loadNight(currentNight + 1);
-        } else if (latestInput.restartPressed) {
-          loadNight(currentNight < 4 ? currentNight : 1);
+      if (menu.screen === 'death') {
+        if (latestInput.restartPressed) {
+          loadNight(currentNight);
+          menu.showNone();
+          inputManager.requestPointerLock();
         }
         return;
       }
 
-      if (anyCaught) {
-        caughtOverlay.classList.add('visible');
-        if (latestInput.restartPressed) {
+      if (menu.screen === 'victory') {
+        if (latestInput.nextNightPressed && currentNight < 4) {
+          loadNight(currentNight + 1);
+          menu.showNone();
+          inputManager.requestPointerLock();
+        } else if (latestInput.restartPressed) {
           loadNight(currentNight);
+          menu.showNone();
+          inputManager.requestPointerLock();
         }
+        return;
+      }
+
+      if (menu.isBlockingGameplay()) {
         return;
       }
 
       if (latestInput.flashlightPressed) {
         flashlight.toggle();
         audio.playSwitchClick();
+        tutFlashlight = true;
       }
       if (latestInput.powerEventTestPressed) {
         if (testEventCycle === 0) level.powerGrid.triggerEvent('brownout', 8);
@@ -382,8 +419,8 @@ function bootstrap(): void {
       const postFeet = player.getFeetPosition();
       const movedDist = Math.hypot(postFeet.x - prevFeet.x, postFeet.z - prevFeet.z);
 
-      // Player footsteps
       if (movedDist > 0.005) {
+        tutMoved = true;
         footstepTimer -= dt;
         if (footstepTimer <= 0) {
           audio.playFootstep(latestInput.sprint, player.crouching);
@@ -395,6 +432,7 @@ function bootstrap(): void {
 
       flashlight.update(dt);
 
+      const objSnap = level.objectives.getSnapshot();
       const targeted = getTargetedInteractable();
       if (targeted) {
         if (targeted.kind === 'door') {
@@ -410,7 +448,11 @@ function bootstrap(): void {
             interactPrompt.setPrompt(`[E] ${targeted.isOpen ? 'Close' : 'Open'} ${targeted.label}`);
             if (latestInput.interactPressed) {
               const res = toggleDoor(level, targeted.doorId);
-              if (res.door) audio.playDoorClunk(res.door.isOpen);
+              if (res.door) {
+                audio.playDoorClunk(res.door.isOpen);
+                subtitles.push(`[Door ${res.door.isOpen ? 'opened' : 'closed'}]`, 1.4);
+                tutInteracted = true;
+              }
             }
           }
         } else if (targeted.kind === 'switch') {
@@ -421,6 +463,7 @@ function bootstrap(): void {
           if (latestInput.interactPressed) {
             level.powerGrid.setConsumerRequested(`light_${targeted.roomId}`, !targeted.isOn);
             audio.playSwitchClick();
+            tutInteracted = true;
           }
         } else if (targeted.kind === 'terminal') {
           const disabledHint = latestPower.isBlackout ? ' (NO POWER)' : '';
@@ -430,18 +473,23 @@ function bootstrap(): void {
           if (latestInput.interactPressed) {
             level.powerGrid.setConsumerRequested(targeted.terminalId, !targeted.isOn);
             audio.playSwitchClick();
+            tutInteracted = true;
           }
         } else if (targeted.kind === 'generator') {
           interactPrompt.setPrompt(`[E] Refuel ${targeted.label} (+30%)`);
           if (latestInput.interactPressed) {
             level.powerGrid.refuel(30);
             audio.playPickupChime();
+            subtitles.push('[Generator refueled]', 1.6);
+            tutInteracted = true;
           }
         } else if (targeted.kind === 'pickup') {
           interactPrompt.setPrompt(`[E] Pick up ${targeted.label}`);
           if (latestInput.interactPressed) {
             level.objectives.collectItem(targeted.itemId);
             audio.playPickupChime();
+            subtitles.push(`[Collected ${targeted.label}]`, 1.8);
+            tutInteracted = true;
           }
         } else if (targeted.kind === 'breaker') {
           const bSnap = level.objectives.getSnapshot();
@@ -454,6 +502,8 @@ function bootstrap(): void {
             if (latestInput.interactPressed) {
               level.objectives.insertFusesIntoBreaker();
               audio.playPickupChime();
+              subtitles.push('[Fuse installed in Main Breaker]', 1.8);
+              tutInteracted = true;
             }
           } else {
             interactPrompt.setPrompt(
@@ -478,6 +528,19 @@ function bootstrap(): void {
       latestPower = level.powerGrid.update(dt);
       syncLightingFromPower(level);
 
+      if (latestPower.isBlackout && !prevBlackout) {
+        subtitles.push('[Power Grid Blackout — Generator Empty]', 3.0);
+      } else if (latestPower.activeEvent !== prevEvent && latestPower.activeEvent !== 'none') {
+        subtitles.push(
+          latestPower.activeEvent === 'brownout'
+            ? '[Electrical Brownout — Capacity Reduced]'
+            : '[Power Surge — High Load]',
+          2.6,
+        );
+      }
+      prevBlackout = latestPower.isBlackout;
+      prevEvent = latestPower.activeEvent;
+
       const beam = getCurrentFlashlightBeam();
       const eye = player.getEyePosition();
       const lookDir = player.getLookDirection();
@@ -496,7 +559,6 @@ function bootstrap(): void {
       );
       lightEater?.update(dt, level.navGrid, level.lightState, level.powerGrid, beam);
 
-      // Spatial audio cues & freeze cuts
       const threats: Vec3Like[] = [];
       const sSnap = stalker?.getSnapshot();
       const lSnap = lurker?.getSnapshot();
@@ -507,6 +569,8 @@ function bootstrap(): void {
         threats.push({ x: sSnap.x, y: sSnap.y, z: sSnap.z });
         if (sSnap.state === 'frozen' && prevStalkerState !== 'frozen') {
           audio.playFreezeCut(sSnap);
+          subtitles.push('[Stalker frozen in light]', 1.6);
+          tutFroze = true;
         }
         prevStalkerState = sSnap.state;
       }
@@ -514,6 +578,8 @@ function bootstrap(): void {
         threats.push({ x: lSnap.x, y: lSnap.y, z: lSnap.z });
         if (lSnap.state === 'frozen' && prevLurkerState !== 'frozen') {
           audio.playFreezeCut(lSnap);
+          subtitles.push('[Lurker frozen in light]', 1.6);
+          tutFroze = true;
         }
         prevLurkerState = lSnap.state;
       }
@@ -521,11 +587,34 @@ function bootstrap(): void {
         threats.push({ x: mSnap.x, y: mSnap.y, z: mSnap.z });
         if (mSnap.state === 'frozen' && prevMimicState !== 'frozen') {
           audio.playFreezeCut(mSnap);
+          tutFroze = true;
         }
         prevMimicState = mSnap.state;
       }
       if (eSnap) {
         threats.push({ x: eSnap.x, y: eSnap.y, z: eSnap.z });
+      }
+
+      // Check death / victory transitions
+      if (sSnap?.caughtPlayer) {
+        if (document.pointerLockElement) document.exitPointerLock();
+        menu.showDeath('stalker');
+        return;
+      }
+      if (lSnap?.caughtPlayer) {
+        if (document.pointerLockElement) document.exitPointerLock();
+        menu.showDeath('lurker');
+        return;
+      }
+      if (mSnap?.caughtPlayer) {
+        if (document.pointerLockElement) document.exitPointerLock();
+        menu.showDeath('mimic');
+        return;
+      }
+      if (level.objectives.getSnapshot().shiftComplete) {
+        if (document.pointerLockElement) document.exitPointerLock();
+        menu.showVictory(currentNight, currentNight >= 4);
+        return;
       }
 
       currentTension = computeThreatTension(postFeet, threats);
@@ -545,9 +634,11 @@ function bootstrap(): void {
         entityStepTimer = 0.48;
         if (sSnap && (sSnap.state === 'hunt' || sSnap.state === 'retreat')) {
           audio.playEntityStep('stalker', sSnap);
+          if (currentTension > 0.45) subtitles.push('[Heavy footsteps in the dark]', 1.1);
         }
         if (lSnap && (lSnap.state === 'hunt' || lSnap.state === 'retreat')) {
           audio.playEntityStep('lurker', lSnap);
+          if (currentTension > 0.45) subtitles.push('[Rapid skittering nearby]', 1.1);
         }
         if (mSnap && mSnap.state === 'stalk') {
           audio.playEntityStep('mimic', mSnap);
@@ -560,7 +651,22 @@ function bootstrap(): void {
         }
       }
 
-      builtLevel.update(dt, latestPower.lightDimFactor, simTime);
+      tutorial.update(dt, {
+        moved: tutMoved,
+        usedFlashlight: tutFlashlight,
+        interacted: tutInteracted,
+        frozeEntity: tutFroze,
+      });
+      menu.setTutorialPrompt(tutorial.getCurrentPrompt());
+      subtitles.update(dt);
+
+      const effectiveDim = settings.flickerReduction
+        ? latestPower.isBlackout
+          ? 0
+          : Math.max(0.65, latestPower.lightDimFactor)
+        : latestPower.lightDimFactor;
+
+      builtLevel.update(dt, effectiveDim, simTime);
       lightDebugView.update(level.lightState, level.navGrid, beam);
       powerHud.update(latestPower, flashlight.batteryPercent, flashlight.isOn);
       objectivesHud.update(level.objectives.getSnapshot(), level.night);
