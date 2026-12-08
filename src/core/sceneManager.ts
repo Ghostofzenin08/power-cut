@@ -50,6 +50,12 @@ export class SceneManager {
     return this.renderer.domElement;
   }
 
+  setQuality(quality: 'low' | 'medium' | 'high'): void {
+    const maxDpr = quality === 'low' ? 1 : quality === 'medium' ? 1.5 : 2;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, maxDpr));
+    this.renderer.shadowMap.enabled = quality !== 'low';
+  }
+
   render(): void {
     this.renderer.render(this.scene, this.camera);
   }
