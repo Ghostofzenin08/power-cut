@@ -14,6 +14,8 @@ export interface InputSnapshot {
   debugTogglePressed: boolean;
   lightDebugTogglePressed: boolean;
   powerEventTestPressed: boolean;
+  postProcessTogglePressed: boolean;
+  muteTogglePressed: boolean;
   pointerLocked: boolean;
   gamepadConnected: boolean;
   touchActive: boolean;
@@ -69,6 +71,8 @@ export class InputManager {
   private debugToggleQueued = false;
   private lightDebugToggleQueued = false;
   private powerEventTestQueued = false;
+  private postProcessToggleQueued = false;
+  private muteToggleQueued = false;
   private pointerLocked = false;
 
   // Touch state
@@ -187,6 +191,8 @@ export class InputManager {
       debugTogglePressed: this.debugToggleQueued,
       lightDebugTogglePressed: this.lightDebugToggleQueued,
       powerEventTestPressed: this.powerEventTestQueued,
+      postProcessTogglePressed: this.postProcessToggleQueued,
+      muteTogglePressed: this.muteToggleQueued,
       pointerLocked: this.pointerLocked,
       gamepadConnected,
       touchActive: this.touchEnabled && (this.moveTouchId !== null || this.lookTouchId !== null),
@@ -199,6 +205,8 @@ export class InputManager {
     this.debugToggleQueued = false;
     this.lightDebugToggleQueued = false;
     this.powerEventTestQueued = false;
+    this.postProcessToggleQueued = false;
+    this.muteToggleQueued = false;
 
     return snapshot;
   }
@@ -311,6 +319,13 @@ export class InputManager {
       case 'F6':
         e.preventDefault();
         if (!e.repeat) this.powerEventTestQueued = true;
+        break;
+      case 'F7':
+        e.preventDefault();
+        if (!e.repeat) this.postProcessToggleQueued = true;
+        break;
+      case 'KeyM':
+        if (!e.repeat) this.muteToggleQueued = true;
         break;
       default:
         break;
