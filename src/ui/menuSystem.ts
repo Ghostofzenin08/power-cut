@@ -4,6 +4,7 @@ export type MenuScreen = 'none' | 'main' | 'pause' | 'settings' | 'death' | 'vic
 
 export interface MenuCallbacks {
   onStartNewGame: () => void;
+  onContinueGame: () => void;
   onResume: () => void;
   onRestartNight: () => void;
   onNextNight: () => void;
@@ -31,11 +32,17 @@ export class MenuSystem {
   private currentScreen: MenuScreen = 'main';
   private settingsReturnScreen: 'main' | 'pause' = 'main';
   private settings: GameSettings;
+  private continueNight: number | null = null;
   private readonly callbacks: MenuCallbacks;
 
-  constructor(initialSettings: GameSettings, callbacks: MenuCallbacks) {
+  constructor(
+    initialSettings: GameSettings,
+    callbacks: MenuCallbacks,
+    continueNight: number | null = null,
+  ) {
     this.settings = { ...initialSettings };
     this.callbacks = callbacks;
+    this.continueNight = continueNight;
 
     this.backdrop = document.createElement('div');
     this.backdrop.className = 'menu-backdrop';
@@ -71,6 +78,10 @@ export class MenuSystem {
     this.backdrop.style.display = 'none';
   }
 
+  setContinueNight(night: number | null): void {
+    this.continueNight = night;
+  }
+
   showMain(): void {
     this.currentScreen = 'main';
     this.tutorialBanner.style.display = 'none';
@@ -82,9 +93,24 @@ export class MenuSystem {
       'Threats freeze in light and hunt in darkness. Balance your power grid, restore the breakers, and escape before dawn.',
     );
 
-    const startBtn = this.createButton('Start Shift (Night 1)', 'primary', () => {
-      this.callbacks.onStartNewGame();
-    });
+    if (this.continueNight !== null && this.continueNight > 1) {
+      const contBtn = this.createButton(
+        `Continue Shift (Night ${this.continueNight})`,
+        'primary',
+        () => {
+          this.callbacks.onContinueGame();
+        },
+      );
+      card.append(contBtn);
+    }
+
+    const startBtn = this.createButton(
+      'Start Shift (Night 1)',
+      this.continueNight !== null && this.continueNight > 1 ? 'secondary' : 'primary',
+      () => {
+        this.callbacks.onStartNewGame();
+      },
+    );
     const settingsBtn = this.createButton('Settings & Accessibility', 'secondary', () => {
       this.settingsReturnScreen = 'main';
       this.showSettings();
