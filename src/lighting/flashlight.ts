@@ -27,6 +27,7 @@ export class Flashlight {
   private battery: number;
   private flickerClock = 0;
   private currentIntensity = 0;
+  flickerReduction = false;
 
   constructor(config: FlashlightConfig = {}) {
     this.maxBattery = config.maxBattery ?? 100;
@@ -70,15 +71,19 @@ export class Flashlight {
     }
 
     if (this.battery <= this.flickerThreshold) {
-      this.flickerClock += dt;
-      // Deterministic multi-sine flicker pattern; dips below 0.25 cut light
-      const wave =
-        Math.sin(this.flickerClock * 23.0) * 0.45 +
-        Math.sin(this.flickerClock * 51.7) * 0.35 +
-        Math.cos(this.flickerClock * 11.3) * 0.2;
       const ratio = this.battery / this.flickerThreshold;
-      const threshold = -0.35 * ratio;
-      this.currentIntensity = wave < threshold ? 0.0 : 0.45 + 0.55 * ratio;
+      if (this.flickerReduction) {
+        // Photosensitivity-safe smooth dim instead of rapid strobing
+        this.currentIntensity = 0.35 + 0.65 * ratio;
+      } else {
+        this.flickerClock += dt;
+        const wave =
+          Math.sin(this.flickerClock * 23.0) * 0.45 +
+          Math.sin(this.flickerClock * 51.7) * 0.35 +
+          Math.cos(this.flickerClock * 11.3) * 0.2;
+        const threshold = -0.35 * ratio;
+        this.currentIntensity = wave < threshold ? 0.0 : 0.45 + 0.55 * ratio;
+      }
     } else {
       this.currentIntensity = 1.0;
     }
