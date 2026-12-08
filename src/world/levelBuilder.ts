@@ -16,10 +16,16 @@ interface RoomLightVisual {
   ledMat: THREE.MeshStandardMaterial;
 }
 
+interface PickupVisual {
+  id: string;
+  mesh: THREE.Mesh;
+  baseY: number;
+}
+
 export interface BuiltLevel {
   group: THREE.Group;
   interactableMeshes: THREE.Object3D[];
-  update: (dt: number, dimFactor?: number) => void;
+  update: (dt: number, dimFactor?: number, elapsedTime?: number) => void;
   dispose: () => void;
 }
 
@@ -34,6 +40,7 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
   const materials: THREE.Material[] = [];
   const doorVisuals: DoorVisual[] = [];
   const roomLightVisuals: RoomLightVisual[] = [];
+  const pickupVisuals: PickupVisual[] = [];
   const interactableMeshes: THREE.Object3D[] = [];
 
   const textures = createProceduralTextures();
@@ -287,12 +294,117 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
     });
   }
 
+  // Objective pickups (Fuses and Keycards)
+  const fuseGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.28, 10);
+  const keyGeo = new THREE.BoxGeometry(0.22, 0.03, 0.14);
+  const fuseMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xd97706,
+    emissiveIntensity: 1.4,
+    roughness: 0.3,
+    metalness: 0.6,
+  });
+  const keyMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 1.6,
+    roughness: 0.2,
+    metalness: 0.8,
+  });
+  geometries.push(fuseGeo, keyGeo);
+  materials.push(fuseMat, keyMat);
+
+  for (const item of level.objectives.items) {
+    const mesh = new THREE.Mesh(
+      item.kind === 'fuse' ? fuseGeo : keyGeo,
+      item.kind === 'fuse' ? fuseMat : keyMat,
+    );
+    mesh.position.set(item.x, item.y, item.z);
+    if (item.kind === 'fuse') {
+      mesh.rotation.z = Math.PI / 2;
+    }
+    mesh.userData = {
+      interactableType: 'pickup',
+      itemId: item.id,
+      label: item.label,
+    };
+    group.add(mesh);
+    interactableMeshes.push(mesh);
+    pickupVisuals.push({ id: item.id, mesh, baseY: item.y });
+  }
+
+  // Main Breaker Panel
+  const breakerGeo = new THREE.BoxGeometry(0.9, 1.1, 0.18);
+  const breakerMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.5,
+    metalness: 0.5,
+  });
+  const breakerLedGeo = new THREE.BoxGeometry(0.24, 0.12, 0.2);
+  const breakerLedMat = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    emissive: 0xef4444,
+    emissiveIntensity: 1.6,
+  });
+  geometries.push(breakerGeo, breakerLedGeo);
+  materials.push(breakerMat, breakerLedMat);
+
+  const breakerMesh = new THREE.Mesh(breakerGeo, breakerMat);
+  breakerMesh.position.set(
+    level.objectives.breaker.x,
+    level.objectives.breaker.y,
+    level.objectives.breaker.z,
+  );
+  breakerMesh.userData = {
+    interactableType: 'breaker',
+    label: level.objectives.breaker.label,
+  };
+  const breakerLed = new THREE.Mesh(breakerLedGeo, breakerLedMat);
+  breakerLed.position.set(
+    level.objectives.breaker.x,
+    level.objectives.breaker.y + 0.35,
+    level.objectives.breaker.z,
+  );
+  group.add(breakerMesh, breakerLed);
+  interactableMeshes.push(breakerMesh);
+
+  // Facility Exit Airlock
+  const exitGeo = new THREE.BoxGeometry(1.8, 2.5, 0.18);
+  const exitMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.4,
+    metalness: 0.65,
+  });
+  const exitLedGeo = new THREE.BoxGeometry(0.9, 0.16, 0.22);
+  const exitLedMat = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    emissive: 0xef4444,
+    emissiveIntensity: 1.8,
+  });
+  geometries.push(exitGeo, exitLedGeo);
+  materials.push(exitMat, exitLedMat);
+
+  const exitMesh = new THREE.Mesh(exitGeo, exitMat);
+  exitMesh.position.set(level.objectives.exit.x, level.objectives.exit.y, level.objectives.exit.z);
+  exitMesh.userData = {
+    interactableType: 'exit',
+    label: level.objectives.exit.label,
+  };
+  const exitLed = new THREE.Mesh(exitLedGeo, exitLedMat);
+  exitLed.position.set(
+    level.objectives.exit.x,
+    level.objectives.exit.y + 1.1,
+    level.objectives.exit.z,
+  );
+  group.add(exitMesh, exitLed);
+  interactableMeshes.push(exitMesh);
+
   const roomLights = level.lightState.getRoomLights();
 
   return {
     group,
     interactableMeshes,
-    update: (dt: number, dimFactor = 1.0) => {
+    update: (dt: number, dimFactor = 1.0, elapsedTime = 0) => {
       for (const dv of doorVisuals) {
         const targetAngle = dv.door.isOpen ? Math.PI * 0.48 : 0;
         dv.currentAngle += (targetAngle - dv.currentAngle) * Math.min(1, dt * 10);
@@ -311,6 +423,22 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
       const termActive = level.powerGrid.getConsumer(level.terminal.id)?.active ?? false;
       termMat.emissive.setHex(termActive ? 0x38bdf8 : 0x111827);
       termMat.emissiveIntensity = termActive ? 0.9 * dimFactor : 0.05;
+
+      for (const pv of pickupVisuals) {
+        const item = level.objectives.items.find((i) => i.id === pv.id);
+        const visible = item ? !item.collected : false;
+        pv.mesh.visible = visible;
+        if (visible) {
+          pv.mesh.rotation.y = elapsedTime * 1.8;
+          pv.mesh.position.y = pv.baseY + Math.sin(elapsedTime * 3.0) * 0.05;
+        }
+      }
+
+      const restored = level.objectives.isBreakerRestored();
+      breakerLedMat.color.setHex(restored ? 0x4ade80 : 0xf59e0b);
+      breakerLedMat.emissive.setHex(restored ? 0x4ade80 : 0xf59e0b);
+      exitLedMat.color.setHex(restored ? 0x4ade80 : 0xef4444);
+      exitLedMat.emissive.setHex(restored ? 0x4ade80 : 0xef4444);
     },
     dispose: () => {
       textures.dispose();
