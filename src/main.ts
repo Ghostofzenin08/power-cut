@@ -17,6 +17,13 @@ import { StalkerVisual } from './entities/stalkerMesh';
 import { Flashlight } from './lighting/flashlight';
 import { LightDebugView } from './lighting/lightDebugView';
 import type { FlashlightBeam } from './lighting/lightStateManager';
+import {
+  clearSave,
+  loadSave,
+  recordNightCheckpoint,
+  writeSave,
+  type SaveDataV1,
+} from './save/saveManager';
 import { DebugOverlay } from './ui/debugOverlay';
 import { InteractPrompt } from './ui/interactPrompt';
 import { MenuSystem } from './ui/menuSystem';
@@ -70,6 +77,7 @@ function bootstrap(): void {
   }
 
   let settings: GameSettings = loadSettings();
+  let currentSave: SaveDataV1 | null = loadSave();
 
   const sceneManager = new SceneManager(container);
   const postProcess = new PostProcessPipeline(
@@ -223,38 +231,51 @@ function bootstrap(): void {
     tutorial.reset(currentNight === 1);
   };
 
-  const menu = new MenuSystem(settings, {
-    onStartNewGame: () => {
-      audio.resume();
-      loadNight(1);
-      menu.showNone();
-      inputManager.requestPointerLock();
+  const menu = new MenuSystem(
+    settings,
+    {
+      onStartNewGame: () => {
+        audio.resume();
+        clearSave();
+        currentSave = null;
+        menu.setContinueNight(null);
+        loadNight(1);
+        menu.showNone();
+        inputManager.requestPointerLock();
+      },
+      onContinueGame: () => {
+        audio.resume();
+        loadNight(currentSave?.currentNight ?? 1);
+        menu.showNone();
+        inputManager.requestPointerLock();
+      },
+      onResume: () => {
+        audio.resume();
+        menu.showNone();
+        inputManager.requestPointerLock();
+      },
+      onRestartNight: () => {
+        audio.resume();
+        loadNight(currentNight);
+        menu.showNone();
+        inputManager.requestPointerLock();
+      },
+      onNextNight: () => {
+        audio.resume();
+        loadNight(Math.min(4, currentNight + 1));
+        menu.showNone();
+        inputManager.requestPointerLock();
+      },
+      onQuitToMain: () => {
+        if (document.pointerLockElement) {
+          document.exitPointerLock();
+        }
+        menu.showMain();
+      },
+      onSettingsChange: applySettings,
     },
-    onResume: () => {
-      audio.resume();
-      menu.showNone();
-      inputManager.requestPointerLock();
-    },
-    onRestartNight: () => {
-      audio.resume();
-      loadNight(currentNight);
-      menu.showNone();
-      inputManager.requestPointerLock();
-    },
-    onNextNight: () => {
-      audio.resume();
-      loadNight(Math.min(4, currentNight + 1));
-      menu.showNone();
-      inputManager.requestPointerLock();
-    },
-    onQuitToMain: () => {
-      if (document.pointerLockElement) {
-        document.exitPointerLock();
-      }
-      menu.showMain();
-    },
-    onSettingsChange: applySettings,
-  });
+    currentSave?.currentNight ?? null,
+  );
 
   applySettings(settings);
   stalkerVisual.group.visible = stalker !== null;
@@ -613,6 +634,9 @@ function bootstrap(): void {
       }
       if (level.objectives.getSnapshot().shiftComplete) {
         if (document.pointerLockElement) document.exitPointerLock();
+        currentSave = recordNightCheckpoint(currentSave, currentNight);
+        writeSave(currentSave);
+        menu.setContinueNight(currentSave.currentNight);
         menu.showVictory(currentNight, currentNight >= 4);
         return;
       }
@@ -726,6 +750,10 @@ function bootstrap(): void {
   });
 
   gameLoop.start();
+
+  if ('serviceWorker' in navigator && import.meta.env.PROD) {
+    void navigator.serviceWorker.register('./sw.js').catch(() => undefined);
+  }
 }
 
 bootstrap();
