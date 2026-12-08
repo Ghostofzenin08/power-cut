@@ -1,0 +1,231 @@
+import { isEntityLit } from '../ai/freezeDetection';
+import { findPath } from '../ai/pathfinding';
+import type { FlashlightBeam, LightStateManager } from '../lighting/lightStateManager';
+import type { Vec3Like } from '../world/collision';
+import type { NavGrid } from '../world/navGrid';
+
+export type EntityAIState = 'idle' | 'hunt' | 'frozen' | 'retreat';
+
+export interface StalkerConfig {
+  id?: string;
+  height?: number;
+  huntSpeed?: number;
+  retreatSpeed?: number;
+  aggroRadius?: number;
+  catchRadius?: number;
+  retreatAfterLitSeconds?: number;
+  retreatDuration?: number;
+}
+
+export interface StalkerSnapshot {
+  id: string;
+  state: EntityAIState;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  isLit: boolean;
+  frozenStutterPhase: number;
+  caughtPlayer: boolean;
+}
+
+function lerpAngle(a: number, b: number, t: number): number {
+  let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return a + diff * t;
+}
+
+/**
+ * Pure simulation for the Stalker entity:
+ * - Freezes immediately when lit by room light or flashlight
+ * - Hunts the player through darkness using A* over NavGrid
+ * - Retreats briefly if held in light continuously
+ */
+export class Stalker {
+  readonly id: string;
+  readonly height: number;
+  readonly huntSpeed: number;
+  readonly retreatSpeed: number;
+  readonly aggroRadius: number;
+  readonly catchRadius: number;
+  readonly retreatAfterLitSeconds: number;
+  readonly retreatDuration: number;
+
+  private readonly homePos: Vec3Like;
+  private prevPos: Vec3Like;
+  private currPos: Vec3Like;
+  private prevYaw = 0;
+  private currYaw = 0;
+
+  private state: EntityAIState = 'idle';
+  private preFreezeState: 'hunt' | 'retreat' = 'hunt';
+  private isLit = false;
+  private litAccumulated = 0;
+  private retreatTimer = 0;
+  private repathTimer = 0;
+  private frozenStutterPhase = 0;
+  private waypoints: Vec3Like[] = [];
+  private caughtPlayer = false;
+
+  constructor(
+    spawn: { x: number; y?: number; z: number; yaw?: number },
+    config: StalkerConfig = {},
+  ) {
+    this.id = config.id ?? 'stalker_1';
+    this.height = config.height ?? 1.95;
+    this.huntSpeed = config.huntSpeed ?? 2.65;
+    this.retreatSpeed = config.retreatSpeed ?? 3.8;
+    this.aggroRadius = config.aggroRadius ?? 22;
+    this.catchRadius = config.catchRadius ?? 0.85;
+    this.retreatAfterLitSeconds = config.retreatAfterLitSeconds ?? 5.5;
+    this.retreatDuration = config.retreatDuration ?? 3.5;
+
+    this.homePos = { x: spawn.x, y: spawn.y ?? 0, z: spawn.z };
+    this.prevPos = { ...this.homePos };
+    this.currPos = { ...this.homePos };
+    this.prevYaw = spawn.yaw ?? 0;
+    this.currYaw = spawn.yaw ?? 0;
+  }
+
+  reset(spawn?: { x: number; z: number }): void {
+    const pos = spawn ? { x: spawn.x, y: 0, z: spawn.z } : { ...this.homePos };
+    this.prevPos = { ...pos };
+    this.currPos = { ...pos };
+    this.state = 'idle';
+    this.preFreezeState = 'hunt';
+    this.isLit = false;
+    this.litAccumulated = 0;
+    this.retreatTimer = 0;
+    this.repathTimer = 0;
+    this.frozenStutterPhase = 0;
+    this.waypoints = [];
+    this.caughtPlayer = false;
+  }
+
+  update(
+    dt: number,
+    playerPos: Vec3Like,
+    navGrid: NavGrid,
+    lightState: LightStateManager,
+    flashlight?: FlashlightBeam,
+  ): void {
+    this.prevPos = { ...this.currPos };
+    this.prevYaw = this.currYaw;
+
+    if (this.caughtPlayer) return;
+
+    const lightResult = isEntityLit(this.currPos, this.height, lightState, flashlight);
+    this.isLit = lightResult.lit;
+
+    // Freeze-in-light rule overrides movement
+    if (this.isLit) {
+      if (this.state !== 'frozen') {
+        if (this.state === 'retreat') {
+          this.preFreezeState = 'retreat';
+        } else {
+          this.preFreezeState = 'hunt';
+        }
+        this.state = 'frozen';
+      }
+      this.litAccumulated += dt;
+      this.frozenStutterPhase += dt * 42;
+
+      if (this.litAccumulated >= this.retreatAfterLitSeconds) {
+        this.preFreezeState = 'retreat';
+        this.retreatTimer = this.retreatDuration;
+      }
+      return;
+    }
+
+    // Unlit: exit frozen state
+    this.litAccumulated = Math.max(0, this.litAccumulated - dt * 0.5);
+    if (this.state === 'frozen') {
+      this.state = this.preFreezeState;
+      this.repathTimer = 0;
+    }
+
+    const distToPlayer = Math.hypot(playerPos.x - this.currPos.x, playerPos.z - this.currPos.z);
+
+    if (this.state === 'idle') {
+      if (distToPlayer <= this.aggroRadius) {
+        this.state = 'hunt';
+        this.repathTimer = 0;
+      }
+      return;
+    }
+
+    if (this.state === 'retreat') {
+      this.retreatTimer -= dt;
+      this.moveAlongPath(dt, this.homePos, this.retreatSpeed, navGrid, lightState);
+      if (this.retreatTimer <= 0) {
+        this.state = 'hunt';
+        this.litAccumulated = 0;
+        this.repathTimer = 0;
+      }
+      return;
+    }
+
+    // State === 'hunt'
+    if (distToPlayer <= this.catchRadius) {
+      this.caughtPlayer = true;
+      return;
+    }
+
+    this.moveAlongPath(dt, playerPos, this.huntSpeed, navGrid, lightState);
+
+    // Check catch after moving
+    const postDist = Math.hypot(playerPos.x - this.currPos.x, playerPos.z - this.currPos.z);
+    if (postDist <= this.catchRadius) {
+      this.caughtPlayer = true;
+    }
+  }
+
+  private moveAlongPath(
+    dt: number,
+    target: Vec3Like,
+    speed: number,
+    navGrid: NavGrid,
+    lightState: LightStateManager,
+  ): void {
+    this.repathTimer -= dt;
+    if (this.repathTimer <= 0 || this.waypoints.length === 0) {
+      this.repathTimer = 0.35;
+      this.waypoints = findPath(navGrid, this.currPos, target, { lightState, litCellPenalty: 12 });
+    }
+
+    const nextWp = this.waypoints[0];
+    if (!nextWp) return;
+
+    const dx = nextWp.x - this.currPos.x;
+    const dz = nextWp.z - this.currPos.z;
+    const dist = Math.hypot(dx, dz);
+
+    if (dist < 0.12) {
+      this.waypoints.shift();
+      return;
+    }
+
+    const step = Math.min(dist, speed * dt);
+    const dirX = dx / dist;
+    const dirZ = dz / dist;
+    this.currPos.x += dirX * step;
+    this.currPos.z += dirZ * step;
+
+    const targetYaw = Math.atan2(-dirX, -dirZ);
+    this.currYaw = lerpAngle(this.currYaw, targetYaw, Math.min(1, dt * 10));
+  }
+
+  getSnapshot(alpha = 1): StalkerSnapshot {
+    return {
+      id: this.id,
+      state: this.state,
+      x: this.prevPos.x + (this.currPos.x - this.prevPos.x) * alpha,
+      y: this.prevPos.y + (this.currPos.y - this.prevPos.y) * alpha,
+      z: this.prevPos.z + (this.currPos.z - this.prevPos.z) * alpha,
+      yaw: lerpAngle(this.prevYaw, this.currYaw, alpha),
+      isLit: this.isLit,
+      frozenStutterPhase: this.frozenStutterPhase,
+      caughtPlayer: this.caughtPlayer,
+    };
+  }
+}
