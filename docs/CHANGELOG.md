@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.6] - Phase 5: Additional Entities & Asset Polish
+- Implemented **Lurker** (`src/entities/lurker.ts`), **Mimic** (`src/entities/mimic.ts`), and **Light-eater** (`src/entities/lightEater.ts`) with distinct counterplay and `isEntityObserved` FOV+LOS detection (`src/ai/freezeDetection.ts`).
+- Added `drainFuel` to `PowerGrid` (`src/power/powerGrid.ts`) for Light-eater power siphoning.
+- Added procedural Canvas2D textures (`src/world/proceduralTextures.ts`) for industrial floors, paneled walls, and riveted crates.
+- Upgraded facility props (door handles, generator exhaust/beacon, terminal keyboard) and created procedural visuals for Lurker, Mimic, and Light-eater (`src/entities/entityVisuals.ts`).
+- Added `docs/ENTITIES.md`, updated `docs/ASSETS.md`, and added unit tests in `tests/entities.test.ts`.
+
 ## [0.0.5] - Phase 4: Entity AI Core
 - Added deterministic A* pathfinding over `NavGrid` (`src/ai/pathfinding.ts`) with lit-cell cost penalties so entities route through darkness when possible.
 - Added multi-point illumination detection (`src/ai/freezeDetection.ts`) checking feet, chest, and head against `LightStateManager`.
