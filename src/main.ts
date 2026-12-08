@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import './style.css';
+import { AudioEngine } from './audio/audioEngine';
+import { computeThreatTension } from './audio/spatialMath';
 import { GameLoop } from './core/gameLoop';
 import { InputManager, type InputSnapshot } from './core/input';
+import { PostProcessPipeline } from './core/postProcessing';
 import { SeededRandom } from './core/prng';
 import { SceneManager } from './core/sceneManager';
 import { LightEaterVisual, LurkerVisual, MimicVisual } from './entities/entityVisuals';
@@ -18,6 +21,7 @@ import { DebugOverlay } from './ui/debugOverlay';
 import { InteractPrompt } from './ui/interactPrompt';
 import { ObjectivesHud } from './ui/objectivesHud';
 import { PowerHud } from './ui/powerHud';
+import type { Vec3Like } from './world/collision';
 import { buildLevelScene } from './world/levelBuilder';
 import {
   createFacilityLevel,
@@ -62,6 +66,16 @@ function bootstrap(): void {
   }
 
   const sceneManager = new SceneManager(container);
+  const postProcess = new PostProcessPipeline(
+    sceneManager.renderer,
+    sceneManager.scene,
+    sceneManager.camera,
+  );
+  sceneManager.onResize((w, h) => {
+    postProcess.setSize(w, h);
+  });
+
+  const audio = new AudioEngine();
   const inputManager = new InputManager(sceneManager.domElement);
   const debugOverlay = new DebugOverlay();
   const interactPrompt = new InteractPrompt();
@@ -103,7 +117,6 @@ function bootstrap(): void {
 
   const eventRng = new SeededRandom('power-cut-events');
 
-  // Caught overlay
   const caughtOverlay = document.createElement('div');
   caughtOverlay.className = 'caught-overlay';
   const caughtTitle = document.createElement('h2');
@@ -113,7 +126,6 @@ function bootstrap(): void {
   caughtOverlay.append(caughtTitle, caughtSub);
   document.body.appendChild(caughtOverlay);
 
-  // Victory overlay
   const victoryOverlay = document.createElement('div');
   victoryOverlay.className = 'victory-overlay';
   const victoryTitle = document.createElement('h2');
@@ -121,7 +133,6 @@ function bootstrap(): void {
   victoryOverlay.append(victoryTitle, victorySub);
   document.body.appendChild(victoryOverlay);
 
-  // Player flashlight SpotLight
   const spotLight = new THREE.SpotLight(
     0xfff4dc,
     0,
@@ -141,14 +152,20 @@ function bootstrap(): void {
   const lockBanner = document.createElement('button');
   lockBanner.type = 'button';
   lockBanner.className = 'lock-banner';
-  lockBanner.textContent =
-    'Click to lock mouse (E interact, F flashlight, F4 light debug, F6 power event)';
-  lockBanner.addEventListener('click', () => {
+  lockBanner.textContent = 'Click to lock mouse (E interact, F flashlight, M mute, F7 PostFX)';
+  const unlockAudioAndLock = (): void => {
+    audio.resume();
     inputManager.requestPointerLock();
-  });
-  sceneManager.domElement.addEventListener('click', () => {
-    inputManager.requestPointerLock();
-  });
+  };
+  lockBanner.addEventListener('click', unlockAudioAndLock);
+  sceneManager.domElement.addEventListener('click', unlockAudioAndLock);
+  window.addEventListener(
+    'keydown',
+    () => {
+      audio.resume();
+    },
+    { once: true },
+  );
   document.body.appendChild(lockBanner);
 
   inputManager.onPointerLockChange((locked) => {
@@ -166,6 +183,16 @@ function bootstrap(): void {
   let nextEventTimer = level.night.eventMaxSeconds;
   let testEventCycle = 0;
   let simTime = 0;
+  let muted = false;
+  let currentTension = 0;
+
+  // Audio timers
+  let footstepTimer = 0;
+  let breathTimer = 0;
+  let entityStepTimer = 0;
+  let prevStalkerState = '';
+  let prevLurkerState = '';
+  let prevMimicState = '';
 
   const loadNight = (nightNumber: number): void => {
     currentNight = nightNumber;
@@ -199,9 +226,11 @@ function bootstrap(): void {
     caughtOverlay.classList.remove('visible');
     victoryOverlay.classList.remove('visible');
     nextEventTimer = eventRng.range(level.night.eventMinSeconds, level.night.eventMaxSeconds);
+    prevStalkerState = '';
+    prevLurkerState = '';
+    prevMimicState = '';
   };
 
-  // Sync initial visibility
   stalkerVisual.group.visible = stalker !== null;
   lurkerVisual.group.visible = lurker !== null;
   mimicVisual.group.visible = mimic !== null;
@@ -265,15 +294,12 @@ function bootstrap(): void {
     if (data.interactableType === 'generator') {
       return { kind: 'generator', label: data.label ?? 'Emergency Generator' };
     }
-
     if (data.interactableType === 'pickup' && data.itemId) {
       return { kind: 'pickup', itemId: data.itemId, label: data.label ?? 'Item' };
     }
-
     if (data.interactableType === 'breaker') {
       return { kind: 'breaker', label: data.label ?? 'Main Breaker' };
     }
-
     if (data.interactableType === 'exit') {
       return { kind: 'exit', label: data.label ?? 'Exit Airlock' };
     }
@@ -295,11 +321,12 @@ function bootstrap(): void {
   const gameLoop = new GameLoop({
     onFixedUpdate: (dt: number) => {
       latestInput = inputManager.consumeSnapshot(dt);
-      if (latestInput.debugTogglePressed) {
-        debugOverlay.toggle();
-      }
-      if (latestInput.lightDebugTogglePressed) {
-        lightDebugView.toggle();
+      if (latestInput.debugTogglePressed) debugOverlay.toggle();
+      if (latestInput.lightDebugTogglePressed) lightDebugView.toggle();
+      if (latestInput.postProcessTogglePressed) postProcess.toggleEnabled();
+      if (latestInput.muteTogglePressed) {
+        muted = !muted;
+        audio.setMuted(muted);
       }
 
       const objSnap = level.objectives.getSnapshot();
@@ -334,15 +361,12 @@ function bootstrap(): void {
 
       if (latestInput.flashlightPressed) {
         flashlight.toggle();
+        audio.playSwitchClick();
       }
       if (latestInput.powerEventTestPressed) {
-        if (testEventCycle === 0) {
-          level.powerGrid.triggerEvent('brownout', 8);
-        } else if (testEventCycle === 1) {
-          level.powerGrid.triggerEvent('surge', 8);
-        } else {
-          level.powerGrid.update(999);
-        }
+        if (testEventCycle === 0) level.powerGrid.triggerEvent('brownout', 8);
+        else if (testEventCycle === 1) level.powerGrid.triggerEvent('surge', 8);
+        else level.powerGrid.update(999);
         testEventCycle = (testEventCycle + 1) % 3;
       }
 
@@ -353,7 +377,22 @@ function bootstrap(): void {
       }
 
       simTime += dt;
+      const prevFeet = player.getFeetPosition();
       player.update(dt, latestInput, level.colliders);
+      const postFeet = player.getFeetPosition();
+      const movedDist = Math.hypot(postFeet.x - prevFeet.x, postFeet.z - prevFeet.z);
+
+      // Player footsteps
+      if (movedDist > 0.005) {
+        footstepTimer -= dt;
+        if (footstepTimer <= 0) {
+          audio.playFootstep(latestInput.sprint, player.crouching);
+          footstepTimer = player.crouching ? 0.56 : latestInput.sprint ? 0.3 : 0.44;
+        }
+      } else {
+        footstepTimer = 0.05;
+      }
+
       flashlight.update(dt);
 
       const targeted = getTargetedInteractable();
@@ -370,7 +409,8 @@ function bootstrap(): void {
           } else {
             interactPrompt.setPrompt(`[E] ${targeted.isOpen ? 'Close' : 'Open'} ${targeted.label}`);
             if (latestInput.interactPressed) {
-              toggleDoor(level, targeted.doorId);
+              const res = toggleDoor(level, targeted.doorId);
+              if (res.door) audio.playDoorClunk(res.door.isOpen);
             }
           }
         } else if (targeted.kind === 'switch') {
@@ -380,6 +420,7 @@ function bootstrap(): void {
           );
           if (latestInput.interactPressed) {
             level.powerGrid.setConsumerRequested(`light_${targeted.roomId}`, !targeted.isOn);
+            audio.playSwitchClick();
           }
         } else if (targeted.kind === 'terminal') {
           const disabledHint = latestPower.isBlackout ? ' (NO POWER)' : '';
@@ -388,16 +429,19 @@ function bootstrap(): void {
           );
           if (latestInput.interactPressed) {
             level.powerGrid.setConsumerRequested(targeted.terminalId, !targeted.isOn);
+            audio.playSwitchClick();
           }
         } else if (targeted.kind === 'generator') {
           interactPrompt.setPrompt(`[E] Refuel ${targeted.label} (+30%)`);
           if (latestInput.interactPressed) {
             level.powerGrid.refuel(30);
+            audio.playPickupChime();
           }
         } else if (targeted.kind === 'pickup') {
           interactPrompt.setPrompt(`[E] Pick up ${targeted.label}`);
           if (latestInput.interactPressed) {
             level.objectives.collectItem(targeted.itemId);
+            audio.playPickupChime();
           }
         } else if (targeted.kind === 'breaker') {
           const bSnap = level.objectives.getSnapshot();
@@ -409,6 +453,7 @@ function bootstrap(): void {
             );
             if (latestInput.interactPressed) {
               level.objectives.insertFusesIntoBreaker();
+              audio.playPickupChime();
             }
           } else {
             interactPrompt.setPrompt(
@@ -420,6 +465,7 @@ function bootstrap(): void {
             interactPrompt.setPrompt(`[E] Escape via ${targeted.label}`);
             if (latestInput.interactPressed) {
               level.objectives.tryExit();
+              audio.playDoorClunk(true);
             }
           } else {
             interactPrompt.setPrompt(`Exit Unpowered — Restore Main Breaker in Generator Bay`);
@@ -433,14 +479,86 @@ function bootstrap(): void {
       syncLightingFromPower(level);
 
       const beam = getCurrentFlashlightBeam();
-      const feet = player.getFeetPosition();
       const eye = player.getEyePosition();
       const lookDir = player.getLookDirection();
 
-      stalker?.update(dt, feet, level.navGrid, level.lightState, beam);
-      lurker?.update(dt, feet, level.navGrid, level.lightState, beam);
-      mimic?.update(dt, feet, eye, lookDir, level.colliders, level.navGrid, level.lightState, beam);
+      stalker?.update(dt, postFeet, level.navGrid, level.lightState, beam);
+      lurker?.update(dt, postFeet, level.navGrid, level.lightState, beam);
+      mimic?.update(
+        dt,
+        postFeet,
+        eye,
+        lookDir,
+        level.colliders,
+        level.navGrid,
+        level.lightState,
+        beam,
+      );
       lightEater?.update(dt, level.navGrid, level.lightState, level.powerGrid, beam);
+
+      // Spatial audio cues & freeze cuts
+      const threats: Vec3Like[] = [];
+      const sSnap = stalker?.getSnapshot();
+      const lSnap = lurker?.getSnapshot();
+      const mSnap = mimic?.getSnapshot();
+      const eSnap = lightEater?.getSnapshot();
+
+      if (sSnap) {
+        threats.push({ x: sSnap.x, y: sSnap.y, z: sSnap.z });
+        if (sSnap.state === 'frozen' && prevStalkerState !== 'frozen') {
+          audio.playFreezeCut(sSnap);
+        }
+        prevStalkerState = sSnap.state;
+      }
+      if (lSnap) {
+        threats.push({ x: lSnap.x, y: lSnap.y, z: lSnap.z });
+        if (lSnap.state === 'frozen' && prevLurkerState !== 'frozen') {
+          audio.playFreezeCut(lSnap);
+        }
+        prevLurkerState = lSnap.state;
+      }
+      if (mSnap) {
+        threats.push({ x: mSnap.x, y: mSnap.y, z: mSnap.z });
+        if (mSnap.state === 'frozen' && prevMimicState !== 'frozen') {
+          audio.playFreezeCut(mSnap);
+        }
+        prevMimicState = mSnap.state;
+      }
+      if (eSnap) {
+        threats.push({ x: eSnap.x, y: eSnap.y, z: eSnap.z });
+      }
+
+      currentTension = computeThreatTension(postFeet, threats);
+      audio.updateListener(eye, lookDir);
+      audio.updateAtmosphere(currentTension, !latestPower.isBlackout, { x: 12.2, y: 0.9, z: -6.0 });
+
+      if (currentTension > 0.35) {
+        breathTimer -= dt;
+        if (breathTimer <= 0) {
+          audio.playBreathing(currentTension);
+          breathTimer = lerp(2.2, 1.05, currentTension);
+        }
+      }
+
+      entityStepTimer -= dt;
+      if (entityStepTimer <= 0) {
+        entityStepTimer = 0.48;
+        if (sSnap && (sSnap.state === 'hunt' || sSnap.state === 'retreat')) {
+          audio.playEntityStep('stalker', sSnap);
+        }
+        if (lSnap && (lSnap.state === 'hunt' || lSnap.state === 'retreat')) {
+          audio.playEntityStep('lurker', lSnap);
+        }
+        if (mSnap && mSnap.state === 'stalk') {
+          audio.playEntityStep('mimic', mSnap);
+        }
+        if (
+          eSnap &&
+          (eSnap.state === 'seek_light' || eSnap.state === 'lured' || eSnap.state === 'draining')
+        ) {
+          audio.playEntityStep('lightEater', eSnap);
+        }
+      }
 
       builtLevel.update(dt, latestPower.lightDimFactor, simTime);
       lightDebugView.update(level.lightState, level.navGrid, beam);
@@ -467,7 +585,9 @@ function bootstrap(): void {
       if (mimic) mimicVisual.sync(mimic.getSnapshot(alpha), simTime);
       if (lightEater) lightEaterVisual.sync(lightEater.getSnapshot(alpha), simTime);
 
-      sceneManager.render();
+      postProcess.render(simTime, currentTension, () => {
+        sceneManager.render();
+      });
 
       const instFrameMs = Math.max(0.1, frameDt * 1000);
       const instFps = 1000 / instFrameMs;
@@ -493,6 +613,8 @@ function bootstrap(): void {
         stalkerState: stalkerSnap?.state ?? 'OFF',
         stalkerDist,
         entitiesSummary: `Night:${currentNight} | L:${lurker ? lurker.getSnapshot().state : 'off'} | M:${mimic ? mimic.getSnapshot().state : 'off'} | E:${lightEater ? lightEater.getSnapshot().state : 'off'}`,
+        tension: currentTension,
+        postFxOn: postProcess.isEnabled(),
       });
     },
   });
