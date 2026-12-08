@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.5] - Phase 4: Entity AI Core
+- Added deterministic A* pathfinding over `NavGrid` (`src/ai/pathfinding.ts`) with lit-cell cost penalties so entities route through darkness when possible.
+- Added multi-point illumination detection (`src/ai/freezeDetection.ts`) checking feet, chest, and head against `LightStateManager`.
+- Implemented the **Stalker** entity (`src/entities/stalker.ts`) with `idle`, `hunt`, `frozen`, and `retreat` states, freeze-in-light behavior, and player catch detection.
+- Added procedural Stalker visual (`src/entities/stalkerMesh.ts`) with a visible frozen stutter tell and eye-color/intensity shift.
+- Wired Stalker into `src/main.ts` with a `CAUGHT IN THE DARK` overlay and `[R]` retry reset.
+- Added unit tests in `tests/ai.test.ts`.
+
 ## [0.0.4] - Phase 3: Power System
 - Added pure `PowerGrid` simulation (`src/power/powerGrid.ts`) with generator fuel burn, consumer registration, deterministic priority load-shedding (`terminal -> light -> door`), brownout/surge events, and total blackout behavior.
 - Integrated `PowerGrid` into `LevelState` and `levelBuilder.ts` with powered room lights, powered doors, an interactive Security Terminal, and an interactive Emergency Generator (`[E]` to refuel).
