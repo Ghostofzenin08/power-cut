@@ -17,6 +17,7 @@ export class SceneManager {
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
   private readonly container: HTMLElement;
+  private readonly onResizeCallbacks = new Set<(w: number, h: number) => void>();
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -77,8 +78,16 @@ export class SceneManager {
     };
   }
 
+  onResize(cb: (width: number, height: number) => void): () => void {
+    this.onResizeCallbacks.add(cb);
+    return () => {
+      this.onResizeCallbacks.delete(cb);
+    };
+  }
+
   dispose(): void {
     window.removeEventListener('resize', this.handleResize);
+    this.onResizeCallbacks.clear();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
@@ -89,5 +98,8 @@ export class SceneManager {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    for (const cb of this.onResizeCallbacks) {
+      cb(width, height);
+    }
   };
 }
