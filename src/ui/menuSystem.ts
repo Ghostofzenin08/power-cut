@@ -1,6 +1,6 @@
 import type { GameSettings, QualityPreset } from './settings';
 
-export type MenuScreen = 'none' | 'main' | 'pause' | 'settings' | 'death' | 'victory';
+export type MenuScreen = 'none' | 'main' | 'pause' | 'settings' | 'howto' | 'death' | 'victory';
 
 export interface MenuCallbacks {
   onStartNewGame: () => void;
@@ -111,12 +111,48 @@ export class MenuSystem {
         this.callbacks.onStartNewGame();
       },
     );
+    const howToBtn = this.createButton('How to Play', 'secondary', () => {
+      this.showHowToPlay();
+    });
     const settingsBtn = this.createButton('Settings & Accessibility', 'secondary', () => {
       this.settingsReturnScreen = 'main';
       this.showSettings();
     });
 
-    card.append(startBtn, settingsBtn);
+    card.append(startBtn, howToBtn, settingsBtn);
+    this.backdrop.appendChild(card);
+  }
+
+  private showHowToPlay(): void {
+    this.currentScreen = 'howto';
+    this.backdrop.style.display = 'flex';
+    this.backdrop.innerHTML = '';
+
+    const card = this.createCard(
+      'HOW TO PLAY — NIGHT SHIFT MANUAL',
+      'Core Rule: Threats freeze in light and hunt in darkness.',
+    );
+
+    const guide = document.createElement('div');
+    guide.className = 'howto-body';
+    guide.innerHTML = `
+      <p><strong>1. Objective:</strong> Find the <em>Lab Keycard</em> and <em>Power Fuses</em>, install the fuses in the <strong>Generator Bay Main Breaker</strong>, then escape through the <strong>Research Lab North Exit</strong>.</p>
+      <p><strong>2. Power Budget:</strong> Room lights, closed doors, and the Security Terminal share one generator. Turn off unused rooms (<code>[E]</code> on wall switches) to save fuel and avoid a blackout.</p>
+      <p><strong>3. Controls:</strong> <code>WASD</code> Move • <code>Shift</code> Sprint • <code>C</code> Crouch • <code>F</code> Flashlight • <code>E</code> Interact • <code>Esc</code> Pause</p>
+      <p><strong>4. Threats:</strong></p>
+      <ul>
+        <li><strong>Stalker:</strong> Hunts in darkness, freezes in light (hold beam 5.5s to force retreat).</li>
+        <li><strong>Lurker:</strong> Ambushes from dark corners—sweep rooms with your flashlight first.</li>
+        <li><strong>Mimic:</strong> Disguised as a crate—moves only when unseen AND unlit.</li>
+        <li><strong>Light-eater:</strong> Drains fuel from active lights—lure with flashlight or lock behind doors.</li>
+      </ul>
+    `;
+
+    const backBtn = this.createButton('Back to Main Menu', 'primary', () => {
+      this.showMain();
+    });
+
+    card.append(guide, backBtn);
     this.backdrop.appendChild(card);
   }
 
