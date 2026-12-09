@@ -347,3 +347,26 @@ body,
   justify-content: flex-start;
   cursor: pointer;
 }
+
+.howto-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #cbd5e1;
+}
+
+.howto-body ul {
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.howto-body code {
+  background: rgba(30, 41, 59, 0.9);
+  padding: 1px 5px;
+  border-radius: 3px;
+  color: #fde68a;
+}
