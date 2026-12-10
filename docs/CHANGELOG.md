@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.0] - Replayability, Grading & Lore
+- Added deterministic `S/A/B/C` shift evaluation (`src/save/shiftStats.ts`) tracking completion time, fuel remaining, freezes triggered, and blackouts, persisted as `bestGrades` in `src/save/saveManager.ts`.
+- Added 4 environmental **Incident Memos** (`src/world/loreLogs.ts`) rendered as glowing clipboards in `src/world/levelBuilder.ts` and readable via `[E]`.
+- Added **Custom Shift (Seed & Night)** menu (`src/ui/menuSystem.ts`) for replaying any Night 1–4 with shareable seeds.
+- Added unit tests in `tests/v1_4.test.ts`.
+
 ## [1.3.0] - Core Hook & Deeper Game Mechanics
 - Added live 4-camera **CCTV Surveillance & IR Floodlight** system (`src/world/cctvSystem.ts`, `src/ui/cctvOverlay.ts`) on the Security Terminal (`280 W`), letting players remotely freeze entities in monitored rooms while leaving their physical body unattended.
 - Added **Wall Charging Dock** (`180 W`) in the Security Office and 2 seeded **Spare Battery Cells** (`+35%` charge) in `src/world/levelData.ts` & `src/world/levelBuilder.ts`.
