@@ -89,11 +89,12 @@ export class Lurker {
     navGrid: NavGrid,
     lightState: LightStateManager,
     flashlight?: FlashlightBeam,
+    extraBeam?: FlashlightBeam,
   ): void {
     this.prevPos = { ...this.currPos };
     if (this.caughtPlayer) return;
 
-    const lit = isEntityLit(this.currPos, this.height, lightState, flashlight);
+    const lit = isEntityLit(this.currPos, this.height, lightState, flashlight, extraBeam);
     this.isLit = lit.lit;
 
     if (this.isLit) {
