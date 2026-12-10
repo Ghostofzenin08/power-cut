@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0] - Core Hook & Deeper Game Mechanics
+- Added live 4-camera **CCTV Surveillance & IR Floodlight** system (`src/world/cctvSystem.ts`, `src/ui/cctvOverlay.ts`) on the Security Terminal (`280 W`), letting players remotely freeze entities in monitored rooms while leaving their physical body unattended.
+- Added **Wall Charging Dock** (`180 W`) in the Security Office and 2 seeded **Spare Battery Cells** (`+35%` charge) in `src/world/levelData.ts` & `src/world/levelBuilder.ts`.
+- Added sprint **Stamina & Exhaustion** mechanics to `PlayerController` (`src/entities/playerController.ts`).
+- Added `[Q]` secondary interact key (`altInteractPressed`) to toggle Security Terminal power directly (`src/core/input.ts`).
+- Added unit tests in `tests/v1_3.test.ts`.
+
 ## [1.2.0] - Graphics, Lighting & Atmospheric Polish
 - Added Sobel normal-map generation (`src/world/normalMapMath.ts`) and paired normal/roughness maps, diegetic CRT screen texture, and volumetric beam gradient (`src/world/proceduralTextures.ts`).
 - Added volumetric fake-godray flashlight beam cone (`AdditiveBlending`) and anti-blowout spotlight tuning (`src/main.ts`).
