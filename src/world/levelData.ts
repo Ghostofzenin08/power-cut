@@ -2,6 +2,7 @@ import { SeededRandom } from '../core/prng';
 import type { AABBCollider, Vec3Like } from './collision';
 import { LightStateManager, type RoomLightSource } from '../lighting/lightStateManager';
 import { PowerGrid } from '../power/powerGrid';
+import { createMemosForNight, type IncidentMemoDef } from './loreLogs';
 import { NavGrid } from './navGrid';
 import {
   getNightConfig,
@@ -100,6 +101,7 @@ export interface LevelState {
   lightState: LightStateManager;
   powerGrid: PowerGrid;
   objectives: ObjectiveManager;
+  memos: IncidentMemoDef[];
   entitySpawns: EntitySpawns;
   spawn: { x: number; z: number; yaw: number };
 }
@@ -737,6 +739,7 @@ export function createFacilityLevel(
   };
 
   const objectives = new ObjectiveManager(night, items, breaker, exit);
+  const memos = createMemosForNight(night.nightNumber);
 
   // Seeded entity spawns
   const entityRng = rng.fork('entities');
@@ -785,6 +788,7 @@ export function createFacilityLevel(
     lightState,
     powerGrid,
     objectives,
+    memos,
     entitySpawns,
     spawn: { x: 0, z: 2.2, yaw: 0 },
   };
