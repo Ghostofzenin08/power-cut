@@ -11,6 +11,7 @@ export interface InputSnapshot {
   flashlightPressed: boolean;
   restartPressed: boolean;
   nextNightPressed: boolean;
+  pausePressed: boolean;
   debugTogglePressed: boolean;
   lightDebugTogglePressed: boolean;
   powerEventTestPressed: boolean;
@@ -68,11 +69,14 @@ export class InputManager {
   private flashlightQueued = false;
   private restartQueued = false;
   private nextNightQueued = false;
+  private pauseQueued = false;
   private debugToggleQueued = false;
   private lightDebugToggleQueued = false;
   private powerEventTestQueued = false;
   private postProcessToggleQueued = false;
   private muteToggleQueued = false;
+  private isDraggingLook = false;
+  private dragLast = { x: 0, y: 0 };
   private pointerLocked = false;
 
   // Touch state
@@ -188,6 +192,7 @@ export class InputManager {
       flashlightPressed: this.flashlightQueued,
       restartPressed: this.restartQueued,
       nextNightPressed: this.nextNightQueued,
+      pausePressed: this.pauseQueued,
       debugTogglePressed: this.debugToggleQueued,
       lightDebugTogglePressed: this.lightDebugToggleQueued,
       powerEventTestPressed: this.powerEventTestQueued,
@@ -202,6 +207,7 @@ export class InputManager {
     this.flashlightQueued = false;
     this.restartQueued = false;
     this.nextNightQueued = false;
+    this.pauseQueued = false;
     this.debugToggleQueued = false;
     this.lightDebugToggleQueued = false;
     this.powerEventTestQueued = false;
@@ -214,6 +220,8 @@ export class InputManager {
   dispose(): void {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    this.targetElement.removeEventListener('mousedown', this.handleMouseDown);
+    window.removeEventListener('mouseup', this.handleMouseUp);
     window.removeEventListener('mousemove', this.handleMouseMove);
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
     this.targetElement.removeEventListener('touchstart', this.handleTouchStart);
@@ -227,6 +235,8 @@ export class InputManager {
   private bindEvents(): void {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    this.targetElement.addEventListener('mousedown', this.handleMouseDown);
+    window.addEventListener('mouseup', this.handleMouseUp);
     window.addEventListener('mousemove', this.handleMouseMove);
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
 
@@ -308,6 +318,10 @@ export class InputManager {
       case 'Enter':
         if (!e.repeat) this.nextNightQueued = true;
         break;
+      case 'KeyP':
+      case 'Escape':
+        if (!e.repeat) this.pauseQueued = true;
+        break;
       case 'F3':
         e.preventDefault();
         if (!e.repeat) this.debugToggleQueued = true;
@@ -363,10 +377,26 @@ export class InputManager {
     }
   };
 
+  private readonly handleMouseDown = (e: MouseEvent): void => {
+    if (!this.pointerLocked && e.button === 0) {
+      this.isDraggingLook = true;
+      this.dragLast = { x: e.clientX, y: e.clientY };
+    }
+  };
+
+  private readonly handleMouseUp = (): void => {
+    this.isDraggingLook = false;
+  };
+
   private readonly handleMouseMove = (e: MouseEvent): void => {
-    if (!this.pointerLocked) return;
-    this.lookDeltaX += e.movementX;
-    this.lookDeltaY += e.movementY;
+    if (this.pointerLocked) {
+      this.lookDeltaX += e.movementX;
+      this.lookDeltaY += e.movementY;
+    } else if (this.isDraggingLook && (e.buttons & 1) !== 0) {
+      this.lookDeltaX += (e.clientX - this.dragLast.x) * 1.4;
+      this.lookDeltaY += (e.clientY - this.dragLast.y) * 1.4;
+      this.dragLast = { x: e.clientX, y: e.clientY };
+    }
   };
 
   private readonly handlePointerLockChange = (): void => {
