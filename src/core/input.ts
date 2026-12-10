@@ -8,6 +8,7 @@ export interface InputSnapshot {
   sprint: boolean;
   crouch: boolean;
   interactPressed: boolean;
+  altInteractPressed: boolean;
   flashlightPressed: boolean;
   restartPressed: boolean;
   nextNightPressed: boolean;
@@ -66,6 +67,7 @@ export class InputManager {
   private lookDeltaX = 0;
   private lookDeltaY = 0;
   private interactQueued = false;
+  private altInteractQueued = false;
   private flashlightQueued = false;
   private restartQueued = false;
   private nextNightQueued = false;
@@ -189,6 +191,7 @@ export class InputManager {
       sprint,
       crouch,
       interactPressed: this.interactQueued,
+      altInteractPressed: this.altInteractQueued,
       flashlightPressed: this.flashlightQueued,
       restartPressed: this.restartQueued,
       nextNightPressed: this.nextNightQueued,
@@ -204,6 +207,7 @@ export class InputManager {
     };
 
     this.interactQueued = false;
+    this.altInteractQueued = false;
     this.flashlightQueued = false;
     this.restartQueued = false;
     this.nextNightQueued = false;
@@ -308,6 +312,9 @@ export class InputManager {
         break;
       case 'KeyE':
         if (!e.repeat) this.interactQueued = true;
+        break;
+      case 'KeyQ':
+        if (!e.repeat) this.altInteractQueued = true;
         break;
       case 'KeyF':
         if (!e.repeat) this.flashlightQueued = true;
