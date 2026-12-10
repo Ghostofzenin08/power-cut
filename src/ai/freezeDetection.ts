@@ -14,6 +14,7 @@ export function isEntityLit(
   height: number,
   lightState: LightStateManager,
   flashlight?: FlashlightBeam,
+  extraBeam?: FlashlightBeam,
 ): LightQueryResult {
   const sampleHeights = [height * 0.25, height * 0.55, height * 0.88];
   let bestResult: LightQueryResult = { lit: false, source: 'none', intensity: 0 };
@@ -22,6 +23,7 @@ export function isEntityLit(
     const result = lightState.queryPoint(
       { x: position.x, y: position.y + offsetY, z: position.z },
       flashlight,
+      extraBeam,
     );
     if (result.lit && result.intensity >= bestResult.intensity) {
       bestResult = result;
