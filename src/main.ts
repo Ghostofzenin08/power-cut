@@ -17,6 +17,7 @@ import { StalkerVisual } from './entities/stalkerMesh';
 import { Flashlight } from './lighting/flashlight';
 import { LightDebugView } from './lighting/lightDebugView';
 import type { FlashlightBeam } from './lighting/lightStateManager';
+import { ShiftGraceTimer } from './power/shiftGrace';
 import {
   clearSave,
   loadSave,
@@ -97,6 +98,13 @@ function bootstrap(): void {
   const objectivesHud = new ObjectivesHud();
   const subtitles = new SubtitlesOverlay();
   const tutorial = new TutorialManager(true);
+  const graceTimer = new ShiftGraceTimer(5.0);
+
+  const controlHintPill = document.createElement('div');
+  controlHintPill.className = 'control-hint-pill';
+  controlHintPill.textContent = 'Click canvas for mouse-look • Drag to turn • [P] Pause';
+  controlHintPill.style.display = 'none';
+  document.body.appendChild(controlHintPill);
 
   let currentNight = 1;
   let level = createFacilityLevel(currentNight, 'power-cut-shift');
@@ -112,6 +120,7 @@ function bootstrap(): void {
   });
   let flashlight = new Flashlight();
   flashlight.flickerReduction = settings.flickerReduction;
+  flashlight.setEnabled(true);
 
   let stalker: Stalker | null = level.entitySpawns.stalker
     ? new Stalker(level.entitySpawns.stalker)
@@ -142,7 +151,7 @@ function bootstrap(): void {
     0,
     flashlight.range,
     flashlight.halfAngleRad,
-    0.45,
+    0.65,
     1.6,
   );
   spotLight.castShadow = true;
@@ -152,6 +161,7 @@ function bootstrap(): void {
   spotLight.shadow.bias = -0.0015;
   sceneManager.scene.add(spotLight);
   sceneManager.scene.add(spotLight.target);
+  sceneManager.refreshLightCounts();
 
   const applySettings = (next: GameSettings): void => {
     settings = next;
@@ -165,6 +175,7 @@ function bootstrap(): void {
     postProcess.setOptions({
       grain: next.quality !== 'low',
       chromaticAberration: !next.reducedMotion,
+      qualityScale: next.quality === 'high' ? 1.0 : next.quality === 'medium' ? 0.85 : 0.7,
     });
   };
 
@@ -188,6 +199,14 @@ function bootstrap(): void {
   let tutFlashlight = false;
   let tutInteracted = false;
   let tutFroze = false;
+  let wasPointerLocked = false;
+
+  const syncHudVisibility = (playing: boolean): void => {
+    powerHud.setVisible(playing);
+    objectivesHud.setVisible(playing);
+    interactPrompt.setHudVisible(playing);
+    controlHintPill.style.display = playing && !inputManager.isPointerLocked() ? 'block' : 'none';
+  };
 
   const loadNight = (nightNumber: number): void => {
     currentNight = nightNumber;
@@ -209,6 +228,7 @@ function bootstrap(): void {
     });
     flashlight = new Flashlight();
     flashlight.flickerReduction = settings.flickerReduction;
+    flashlight.setEnabled(true);
 
     stalker = level.entitySpawns.stalker ? new Stalker(level.entitySpawns.stalker) : null;
     lurker = level.entitySpawns.lurker ? new Lurker(level.entitySpawns.lurker) : null;
@@ -222,12 +242,15 @@ function bootstrap(): void {
     mimicVisual.group.visible = mimic !== null;
     lightEaterVisual.group.visible = lightEater !== null;
 
+    sceneManager.refreshLightCounts();
+
     nextEventTimer = eventRng.range(level.night.eventMinSeconds, level.night.eventMaxSeconds);
     prevStalkerState = '';
     prevLurkerState = '';
     prevMimicState = '';
     prevEvent = 'none';
     prevBlackout = false;
+    graceTimer.reset(5.0);
     tutorial.reset(currentNight === 1);
   };
 
@@ -241,29 +264,34 @@ function bootstrap(): void {
         menu.setContinueNight(null);
         loadNight(1);
         menu.showNone();
+        syncHudVisibility(true);
         inputManager.requestPointerLock();
       },
       onContinueGame: () => {
         audio.resume();
         loadNight(currentSave?.currentNight ?? 1);
         menu.showNone();
+        syncHudVisibility(true);
         inputManager.requestPointerLock();
       },
       onResume: () => {
         audio.resume();
         menu.showNone();
+        syncHudVisibility(true);
         inputManager.requestPointerLock();
       },
       onRestartNight: () => {
         audio.resume();
         loadNight(currentNight);
         menu.showNone();
+        syncHudVisibility(true);
         inputManager.requestPointerLock();
       },
       onNextNight: () => {
         audio.resume();
         loadNight(Math.min(4, currentNight + 1));
         menu.showNone();
+        syncHudVisibility(true);
         inputManager.requestPointerLock();
       },
       onQuitToMain: () => {
@@ -271,6 +299,7 @@ function bootstrap(): void {
           document.exitPointerLock();
         }
         menu.showMain();
+        syncHudVisibility(false);
       },
       onSettingsChange: applySettings,
     },
@@ -278,6 +307,7 @@ function bootstrap(): void {
   );
 
   applySettings(settings);
+  syncHudVisibility(false);
   stalkerVisual.group.visible = stalker !== null;
   lurkerVisual.group.visible = lurker !== null;
   mimicVisual.group.visible = mimic !== null;
@@ -291,8 +321,17 @@ function bootstrap(): void {
   });
 
   inputManager.onPointerLockChange((locked) => {
-    if (!locked && menu.screen === 'none') {
-      menu.showPause();
+    if (locked) {
+      wasPointerLocked = true;
+      controlHintPill.style.display = 'none';
+    } else {
+      if (wasPointerLocked && menu.screen === 'none') {
+        menu.showPause();
+        syncHudVisibility(false);
+      } else if (menu.screen === 'none') {
+        controlHintPill.style.display = 'block';
+      }
+      wasPointerLocked = false;
     }
   });
 
@@ -390,10 +429,26 @@ function bootstrap(): void {
         audio.setMuted(muted);
       }
 
+      if (latestInput.pausePressed) {
+        if (menu.screen === 'none') {
+          if (document.pointerLockElement) document.exitPointerLock();
+          menu.showPause();
+          syncHudVisibility(false);
+          return;
+        } else if (menu.screen === 'pause') {
+          audio.resume();
+          menu.showNone();
+          syncHudVisibility(true);
+          inputManager.requestPointerLock();
+          return;
+        }
+      }
+
       if (menu.screen === 'death') {
         if (latestInput.restartPressed) {
           loadNight(currentNight);
           menu.showNone();
+          syncHudVisibility(true);
           inputManager.requestPointerLock();
         }
         return;
@@ -403,10 +458,12 @@ function bootstrap(): void {
         if (latestInput.nextNightPressed && currentNight < 4) {
           loadNight(currentNight + 1);
           menu.showNone();
+          syncHudVisibility(true);
           inputManager.requestPointerLock();
         } else if (latestInput.restartPressed) {
           loadNight(currentNight);
           menu.showNone();
+          syncHudVisibility(true);
           inputManager.requestPointerLock();
         }
         return;
@@ -428,10 +485,14 @@ function bootstrap(): void {
         testEventCycle = (testEventCycle + 1) % 3;
       }
 
-      nextEventTimer -= dt;
-      if (nextEventTimer <= 0) {
-        nextEventTimer = eventRng.range(level.night.eventMinSeconds, level.night.eventMaxSeconds);
-        level.powerGrid.triggerEvent(eventRng.chance(0.5) ? 'brownout' : 'surge', 8);
+      graceTimer.update(dt);
+
+      if (!graceTimer.isActive()) {
+        nextEventTimer -= dt;
+        if (nextEventTimer <= 0) {
+          nextEventTimer = eventRng.range(level.night.eventMinSeconds, level.night.eventMaxSeconds);
+          level.powerGrid.triggerEvent(eventRng.chance(0.5) ? 'brownout' : 'surge', 8);
+        }
       }
 
       simTime += dt;
@@ -451,7 +512,9 @@ function bootstrap(): void {
         footstepTimer = 0.05;
       }
 
-      flashlight.update(dt);
+      if (!graceTimer.isActive()) {
+        flashlight.update(dt);
+      }
 
       const objSnap = level.objectives.getSnapshot();
       const targeted = getTargetedInteractable();
@@ -468,6 +531,7 @@ function bootstrap(): void {
           } else {
             interactPrompt.setPrompt(`[E] ${targeted.isOpen ? 'Close' : 'Open'} ${targeted.label}`);
             if (latestInput.interactPressed) {
+              graceTimer.cancel();
               const res = toggleDoor(level, targeted.doorId);
               if (res.door) {
                 audio.playDoorClunk(res.door.isOpen);
@@ -546,7 +610,7 @@ function bootstrap(): void {
         interactPrompt.setPrompt(null);
       }
 
-      latestPower = level.powerGrid.update(dt);
+      latestPower = level.powerGrid.update(graceTimer.isActive() ? 0 : dt);
       syncLightingFromPower(level);
 
       if (latestPower.isBlackout && !prevBlackout) {
@@ -616,24 +680,27 @@ function bootstrap(): void {
         threats.push({ x: eSnap.x, y: eSnap.y, z: eSnap.z });
       }
 
-      // Check death / victory transitions
       if (sSnap?.caughtPlayer) {
         if (document.pointerLockElement) document.exitPointerLock();
+        syncHudVisibility(false);
         menu.showDeath('stalker');
         return;
       }
       if (lSnap?.caughtPlayer) {
         if (document.pointerLockElement) document.exitPointerLock();
+        syncHudVisibility(false);
         menu.showDeath('lurker');
         return;
       }
       if (mSnap?.caughtPlayer) {
         if (document.pointerLockElement) document.exitPointerLock();
+        syncHudVisibility(false);
         menu.showDeath('mimic');
         return;
       }
       if (level.objectives.getSnapshot().shiftComplete) {
         if (document.pointerLockElement) document.exitPointerLock();
+        syncHudVisibility(false);
         currentSave = recordNightCheckpoint(currentSave, currentNight);
         writeSave(currentSave);
         menu.setContinueNight(currentSave.currentNight);
@@ -707,7 +774,7 @@ function bootstrap(): void {
       const lookZ = -Math.cos(pose.yaw) * cosPitch;
       spotLight.position.set(pose.x, pose.y - 0.08, pose.z);
       spotLight.target.position.set(pose.x + lookX * 4, pose.y + lookY * 4, pose.z + lookZ * 4);
-      spotLight.intensity = flashlight.isOn ? 18 * flashlight.intensity : 0;
+      spotLight.intensity = flashlight.isOn ? 14 * flashlight.intensity : 0;
 
       const stalkerSnap = stalker?.getSnapshot(alpha);
       if (stalkerSnap) stalkerVisual.sync(stalkerSnap, simTime);
@@ -715,9 +782,16 @@ function bootstrap(): void {
       if (mimic) mimicVisual.sync(mimic.getSnapshot(alpha), simTime);
       if (lightEater) lightEaterVisual.sync(lightEater.getSnapshot(alpha), simTime);
 
-      postProcess.render(simTime, currentTension, () => {
-        sceneManager.render();
-      });
+      postProcess.render(
+        simTime,
+        currentTension,
+        () => {
+          sceneManager.recordSceneRenderStats();
+        },
+        () => {
+          sceneManager.render();
+        },
+      );
 
       const instFrameMs = Math.max(0.1, frameDt * 1000);
       const instFps = 1000 / instFrameMs;
