@@ -95,8 +95,8 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
     switchPlateMat,
   );
 
-  // Very dim ambient fill so unlit rooms are dark and atmospheric
-  const hemi = new THREE.HemisphereLight(0x1e293b, 0x05070a, 0.1);
+  // Soft cool ambient fill so unlit rooms retain eerie silhouettes instead of pure #000000
+  const hemi = new THREE.HemisphereLight(0x283548, 0x090d14, 0.18);
   group.add(hemi);
 
   const ledMatByRoom = new Map<string, THREE.MeshStandardMaterial>();
@@ -221,17 +221,26 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
     group.add(mesh);
   }
 
-  // Security Terminal monitor + keyboard on the security desk
+  // Security Terminal monitor + keyboard + desk lamp on the security desk
   const termGeo = new THREE.BoxGeometry(0.68, 0.44, 0.14);
   const kbdGeo = new THREE.BoxGeometry(0.54, 0.04, 0.22);
+  const lampBaseGeo = new THREE.CylinderGeometry(0.1, 0.12, 0.04, 10);
+  const lampStemGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.24, 8);
+  const lampHeadGeo = new THREE.ConeGeometry(0.15, 0.18, 12);
   const termMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
     emissive: 0x38bdf8,
-    emissiveIntensity: 0.9,
+    emissiveIntensity: 0.85,
     roughness: 0.3,
   });
-  geometries.push(termGeo, kbdGeo);
-  materials.push(termMat);
+  const lampShadeMat = new THREE.MeshStandardMaterial({
+    color: 0xfde68a,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 1.4,
+    roughness: 0.4,
+  });
+  geometries.push(termGeo, kbdGeo, lampBaseGeo, lampStemGeo, lampHeadGeo);
+  materials.push(termMat, lampShadeMat);
   const termMesh = new THREE.Mesh(termGeo, termMat);
   termMesh.position.set(level.terminal.x, level.terminal.y, level.terminal.z);
   termMesh.userData = {
@@ -241,7 +250,13 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
   };
   const kbdMesh = new THREE.Mesh(kbdGeo, handleMat);
   kbdMesh.position.set(level.terminal.x, level.terminal.y - 0.18, level.terminal.z + 0.24);
-  group.add(termMesh, kbdMesh);
+  const lampBase = new THREE.Mesh(lampBaseGeo, handleMat);
+  lampBase.position.set(level.terminal.x + 0.62, level.terminal.y - 0.18, level.terminal.z);
+  const lampStem = new THREE.Mesh(lampStemGeo, handleMat);
+  lampStem.position.set(level.terminal.x + 0.62, level.terminal.y - 0.05, level.terminal.z);
+  const lampHead = new THREE.Mesh(lampHeadGeo, lampShadeMat);
+  lampHead.position.set(level.terminal.x + 0.62, level.terminal.y + 0.1, level.terminal.z);
+  group.add(termMesh, kbdMesh, lampBase, lampStem, lampHead);
   interactableMeshes.push(termMesh);
 
   for (const door of level.doors) {
