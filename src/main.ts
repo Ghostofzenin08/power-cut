@@ -151,7 +151,7 @@ function bootstrap(): void {
     0,
     flashlight.range,
     flashlight.halfAngleRad,
-    0.65,
+    0.72,
     1.6,
   );
   spotLight.castShadow = true;
@@ -161,6 +161,24 @@ function bootstrap(): void {
   spotLight.shadow.bias = -0.0015;
   sceneManager.scene.add(spotLight);
   sceneManager.scene.add(spotLight.target);
+
+  // Volumetric fake-godray flashlight cone (1 draw call, zero shadow overhead)
+  const beamLength = 7.5;
+  const beamRadius = Math.tan(flashlight.halfAngleRad) * beamLength * 0.72;
+  const beamGeo = new THREE.ConeGeometry(beamRadius, beamLength, 20, 1, true);
+  beamGeo.translate(0, -beamLength / 2, 0);
+  beamGeo.rotateX(Math.PI / 2);
+  const beamMat = new THREE.MeshBasicMaterial({
+    map: builtLevel.beamGradientTexture,
+    color: 0xfff2cc,
+    transparent: true,
+    opacity: 0.16,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const volumetricBeam = new THREE.Mesh(beamGeo, beamMat);
+  sceneManager.scene.add(volumetricBeam);
   sceneManager.refreshLightCounts();
 
   const applySettings = (next: GameSettings): void => {
@@ -218,6 +236,8 @@ function bootstrap(): void {
     level = createFacilityLevel(currentNight, 'power-cut-shift');
     builtLevel = buildLevelScene(level);
     sceneManager.scene.add(builtLevel.group);
+    beamMat.map = builtLevel.beamGradientTexture;
+    beamMat.needsUpdate = true;
 
     lightDebugView = new LightDebugView(level.navGrid);
     sceneManager.scene.add(lightDebugView.mesh);
@@ -774,7 +794,14 @@ function bootstrap(): void {
       const lookZ = -Math.cos(pose.yaw) * cosPitch;
       spotLight.position.set(pose.x, pose.y - 0.08, pose.z);
       spotLight.target.position.set(pose.x + lookX * 4, pose.y + lookY * 4, pose.z + lookZ * 4);
-      spotLight.intensity = flashlight.isOn ? 14 * flashlight.intensity : 0;
+      spotLight.intensity = flashlight.isOn ? 10.5 * flashlight.intensity : 0;
+
+      volumetricBeam.visible = flashlight.isOn && flashlight.intensity > 0.1;
+      if (volumetricBeam.visible) {
+        volumetricBeam.position.set(pose.x, pose.y - 0.08, pose.z);
+        volumetricBeam.lookAt(pose.x + lookX * 4, pose.y + lookY * 4, pose.z + lookZ * 4);
+        beamMat.opacity = 0.14 * flashlight.intensity;
+      }
 
       const stalkerSnap = stalker?.getSnapshot(alpha);
       if (stalkerSnap) stalkerVisual.sync(stalkerSnap, simTime);
