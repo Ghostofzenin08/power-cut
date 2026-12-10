@@ -22,9 +22,15 @@ interface PickupVisual {
   baseY: number;
 }
 
+interface KeycardPadVisual {
+  door: DoorDef;
+  ledMat: THREE.MeshStandardMaterial;
+}
+
 export interface BuiltLevel {
   group: THREE.Group;
   interactableMeshes: THREE.Object3D[];
+  beamGradientTexture: THREE.Texture;
   update: (dt: number, dimFactor?: number, elapsedTime?: number) => void;
   dispose: () => void;
 }
@@ -41,14 +47,18 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
   const doorVisuals: DoorVisual[] = [];
   const roomLightVisuals: RoomLightVisual[] = [];
   const pickupVisuals: PickupVisual[] = [];
+  const keycardPadVisuals: KeycardPadVisual[] = [];
   const interactableMeshes: THREE.Object3D[] = [];
 
   const textures = createProceduralTextures();
 
   const floorMat = new THREE.MeshStandardMaterial({
     map: textures.floor,
-    roughness: 0.85,
-    metalness: 0.14,
+    normalMap: textures.floorNormal,
+    normalScale: new THREE.Vector2(0.75, 0.75),
+    roughnessMap: textures.floorRoughness,
+    roughness: 0.9,
+    metalness: 0.16,
   });
   const ceilingMat = new THREE.MeshStandardMaterial({
     color: 0x151920,
@@ -56,13 +66,17 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
   });
   const wallMat = new THREE.MeshStandardMaterial({
     map: textures.wall,
-    roughness: 0.85,
+    normalMap: textures.wallNormal,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.86,
     metalness: 0.1,
   });
   const propMat = new THREE.MeshStandardMaterial({
     map: textures.crate,
+    normalMap: textures.crateNormal,
+    normalScale: new THREE.Vector2(0.8, 0.8),
     roughness: 0.58,
-    metalness: 0.32,
+    metalness: 0.34,
   });
   const beamMat = new THREE.MeshStandardMaterial({
     color: 0x4b3f35,
@@ -158,16 +172,19 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
     group.add(ceil);
 
     const fixGeo = new THREE.BoxGeometry(0.9, 0.06, 0.28);
+    const ventGeo = new THREE.BoxGeometry(0.65, 0.04, 0.65);
     const fixMat = new THREE.MeshStandardMaterial({
       color: room.lightColor,
       emissive: room.lightColor,
       emissiveIntensity: 1.2,
     });
-    geometries.push(fixGeo);
+    geometries.push(fixGeo, ventGeo);
     materials.push(fixMat);
     const fixture = new THREE.Mesh(fixGeo, fixMat);
     fixture.position.set(room.lightPosition.x, room.height - 0.04, room.lightPosition.z);
-    group.add(fixture);
+    const vent = new THREE.Mesh(ventGeo, handleMat);
+    vent.position.set(room.lightPosition.x + 1.4, room.height - 0.02, room.lightPosition.z - 1.1);
+    group.add(fixture, vent);
 
     const pointLight = new THREE.PointLight(room.lightColor, 13, 13, 1.8);
     pointLight.position.set(room.lightPosition.x, room.lightPosition.y, room.lightPosition.z);
@@ -228,10 +245,12 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
   const lampStemGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.24, 8);
   const lampHeadGeo = new THREE.ConeGeometry(0.15, 0.18, 12);
   const termMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
+    map: textures.crtScreen,
+    emissiveMap: textures.crtScreen,
+    color: 0xffffff,
     emissive: 0x38bdf8,
-    emissiveIntensity: 0.85,
-    roughness: 0.3,
+    emissiveIntensity: 1.1,
+    roughness: 0.25,
   });
   const lampShadeMat = new THREE.MeshStandardMaterial({
     color: 0xfde68a,
@@ -300,6 +319,49 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
     pivot.add(mesh, handle);
     group.add(pivot);
     interactableMeshes.push(mesh);
+
+    // Emergency doorway header strip (remains faintly glowing even in blackout)
+    const headerStripGeo = new THREE.BoxGeometry(
+      door.axis === 'x' ? door.width : 0.16,
+      0.06,
+      door.axis === 'x' ? 0.16 : door.width,
+    );
+    const headerStripMat = new THREE.MeshStandardMaterial({
+      color: 0x991b1b,
+      emissive: 0xef4444,
+      emissiveIntensity: 0.35,
+    });
+    geometries.push(headerStripGeo);
+    materials.push(headerStripMat);
+    const headerStrip = new THREE.Mesh(headerStripGeo, headerStripMat);
+    headerStrip.position.set(door.x, door.height + 0.06, door.z);
+    group.add(headerStrip);
+
+    // Keycard reader pad beside locked doors
+    if (door.requiredKeycardId) {
+      const padGeo = new THREE.BoxGeometry(0.14, 0.22, 0.08);
+      const padLedGeo = new THREE.BoxGeometry(0.06, 0.04, 0.09);
+      const padLedMat = new THREE.MeshStandardMaterial({
+        color: 0xef4444,
+        emissive: 0xef4444,
+        emissiveIntensity: 1.4,
+      });
+      geometries.push(padGeo, padLedGeo);
+      materials.push(padLedMat);
+      const pad = new THREE.Mesh(padGeo, switchPlateMat);
+      const padLed = new THREE.Mesh(padLedGeo, padLedMat);
+      if (door.axis === 'x') {
+        pad.position.set(door.x - door.width / 2 - 0.22, 1.25, door.z + 0.18);
+        padLed.position.set(door.x - door.width / 2 - 0.22, 1.31, door.z + 0.18);
+      } else {
+        pad.position.set(door.x - 0.18, 1.25, door.z - door.width / 2 - 0.22);
+        padLed.position.set(door.x - 0.18, 1.31, door.z - door.width / 2 - 0.22);
+        pad.rotation.y = Math.PI / 2;
+        padLed.rotation.y = Math.PI / 2;
+      }
+      group.add(pad, padLed);
+      keycardPadVisuals.push({ door, ledMat: padLedMat });
+    }
 
     doorVisuals.push({
       door,
@@ -419,11 +481,18 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
   return {
     group,
     interactableMeshes,
+    beamGradientTexture: textures.beamGradient,
     update: (dt: number, dimFactor = 1.0, elapsedTime = 0) => {
       for (const dv of doorVisuals) {
         const targetAngle = dv.door.isOpen ? Math.PI * 0.48 : 0;
         dv.currentAngle += (targetAngle - dv.currentAngle) * Math.min(1, dt * 10);
         dv.pivot.rotation.y = dv.currentAngle;
+      }
+
+      for (const kp of keycardPadVisuals) {
+        const unlocked = !kp.door.locked;
+        kp.ledMat.color.setHex(unlocked ? 0x4ade80 : 0xef4444);
+        kp.ledMat.emissive.setHex(unlocked ? 0x4ade80 : 0xef4444);
       }
 
       for (const rlv of roomLightVisuals) {
