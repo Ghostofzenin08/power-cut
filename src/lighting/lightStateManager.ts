@@ -67,9 +67,13 @@ export class LightStateManager {
   }
 
   /**
-   * Determines whether a world-space point is lit by any active room light or flashlight.
+   * Determines whether a world-space point is lit by any active room light, flashlight, or extra beam (e.g. CCTV IR).
    */
-  queryPoint(point: Vec3Like, flashlight?: FlashlightBeam): LightQueryResult {
+  queryPoint(
+    point: Vec3Like,
+    flashlight?: FlashlightBeam,
+    extraBeam?: FlashlightBeam,
+  ): LightQueryResult {
     let litByRoom = false;
     let roomIntensity = 0;
 
@@ -104,36 +108,34 @@ export class LightStateManager {
     let litByFlashlight = false;
     let flashIntensity = 0;
 
-    if (flashlight && flashlight.active && flashlight.intensity >= 0.25) {
-      const dx = point.x - flashlight.origin.x;
-      const dy = point.y - flashlight.origin.y;
-      const dz = point.z - flashlight.origin.z;
+    for (const beam of [flashlight, extraBeam]) {
+      if (!beam || !beam.active || beam.intensity < 0.25) continue;
+      const dx = point.x - beam.origin.x;
+      const dy = point.y - beam.origin.y;
+      const dz = point.z - beam.origin.z;
       const dist = Math.hypot(dx, dy, dz);
 
-      if (dist <= flashlight.range) {
+      if (dist <= beam.range) {
         if (dist < 0.2) {
           litByFlashlight = true;
-          flashIntensity = flashlight.intensity;
+          flashIntensity = Math.max(flashIntensity, beam.intensity);
         } else {
           const dirX = dx / dist;
           const dirY = dy / dist;
           const dirZ = dz / dist;
-          const dot =
-            dirX * flashlight.direction.x +
-            dirY * flashlight.direction.y +
-            dirZ * flashlight.direction.z;
+          const dot = dirX * beam.direction.x + dirY * beam.direction.y + dirZ * beam.direction.z;
 
-          if (dot >= flashlight.cosHalfAngle) {
+          if (dot >= beam.cosHalfAngle) {
             const hit = raycastColliders(
-              flashlight.origin,
+              beam.origin,
               { x: dirX, y: dirY, z: dirZ },
               dist - 0.05,
               this.lightBlockingColliders,
             );
             if (!hit.hit) {
               litByFlashlight = true;
-              const distFalloff = Math.max(0.1, 1 - dist / flashlight.range);
-              flashIntensity = flashlight.intensity * distFalloff;
+              const distFalloff = Math.max(0.1, 1 - dist / beam.range);
+              flashIntensity = Math.max(flashIntensity, beam.intensity * distFalloff);
             }
           }
         }
