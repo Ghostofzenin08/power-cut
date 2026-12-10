@@ -412,3 +412,35 @@ body,
   border-radius: 3px;
   color: #fde68a;
 }
+
+.cctv-overlay {
+  position: fixed;
+  inset: 0;
+  border: 14px solid rgba(10, 22, 16, 0.92);
+  box-shadow: inset 0 0 80px rgba(6, 78, 59, 0.35);
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(16, 185, 129, 0.03) 0px,
+    rgba(16, 185, 129, 0.03) 2px,
+    transparent 2px,
+    transparent 4px
+  );
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 16px 24px;
+  pointer-events: none;
+  z-index: 18;
+}
+
+.cctv-header,
+.cctv-footer {
+  align-self: center;
+  padding: 6px 14px;
+  background: rgba(6, 20, 14, 0.86);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  border-radius: 4px;
+  color: #6ee7b7;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
