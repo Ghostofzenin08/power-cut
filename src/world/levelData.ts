@@ -71,6 +71,14 @@ export interface TerminalDef {
   z: number;
 }
 
+export interface ChargingDockDef {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  z: number;
+}
+
 export interface EntitySpawns {
   stalker: { x: number; z: number } | null;
   lurker: { x: number; z: number } | null;
@@ -86,6 +94,7 @@ export interface LevelState {
   doors: DoorDef[];
   lightSwitches: LightSwitchDef[];
   terminal: TerminalDef;
+  chargingDock: ChargingDockDef;
   colliders: AABBCollider[];
   navGrid: NavGrid;
   lightState: LightStateManager;
@@ -605,6 +614,22 @@ export function createFacilityLevel(
     baseWatts: 280,
     requestedOn: true,
   });
+
+  const chargingDock: ChargingDockDef = {
+    id: 'charging_dock',
+    label: 'Flashlight Charging Dock',
+    x: 3.82,
+    y: 1.35,
+    z: 0.5,
+  };
+  powerGrid.registerConsumer({
+    id: chargingDock.id,
+    label: chargingDock.label,
+    category: 'terminal',
+    priority: 1,
+    baseWatts: 180,
+    requestedOn: false,
+  });
   powerGrid.update(0);
 
   // Seeded item placement (guaranteeing keycards never spawn behind the door they unlock!)
@@ -663,6 +688,29 @@ export function createFacilityLevel(
       id: `item_fuse_${i + 1}`,
       kind: 'fuse',
       label: `Power Fuse #${i + 1}`,
+      x: spot.x,
+      y: spot.y,
+      z: spot.z,
+      collected: false,
+    });
+  }
+
+  // Seed 2 spare Battery Cells (+35% flashlight charge)
+  const batterySpots = shuffleWithRng(
+    [
+      { x: -10.5, y: 0.25, z: -8.6 },
+      { x: 5.0, y: 0.25, z: -7.0 },
+      { x: 0.0, y: 0.25, z: -12.0 },
+    ],
+    itemRng,
+  );
+  for (let i = 0; i < 2; i++) {
+    const spot = batterySpots[i];
+    if (!spot) continue;
+    items.push({
+      id: `item_battery_${i + 1}`,
+      kind: 'battery',
+      label: 'Spare Battery Cell',
       x: spot.x,
       y: spot.y,
       z: spot.z,
@@ -731,6 +779,7 @@ export function createFacilityLevel(
     doors,
     lightSwitches,
     terminal,
+    chargingDock,
     colliders,
     navGrid,
     lightState,
