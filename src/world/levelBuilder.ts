@@ -371,9 +371,32 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
     });
   }
 
-  // Objective pickups (Fuses and Keycards)
+  // Wall Charging Dock in Security Office
+  const dockGeo = new THREE.BoxGeometry(0.12, 0.34, 0.28);
+  const dockLedGeo = new THREE.BoxGeometry(0.14, 0.06, 0.14);
+  const dockLedMat = new THREE.MeshStandardMaterial({
+    color: 0x64748b,
+    emissive: 0x334155,
+    emissiveIntensity: 0.8,
+  });
+  geometries.push(dockGeo, dockLedGeo);
+  materials.push(dockLedMat);
+  const dockMesh = new THREE.Mesh(dockGeo, switchPlateMat);
+  dockMesh.position.set(level.chargingDock.x, level.chargingDock.y, level.chargingDock.z);
+  dockMesh.userData = {
+    interactableType: 'charger',
+    chargerId: level.chargingDock.id,
+    label: level.chargingDock.label,
+  };
+  const dockLed = new THREE.Mesh(dockLedGeo, dockLedMat);
+  dockLed.position.set(level.chargingDock.x, level.chargingDock.y + 0.08, level.chargingDock.z);
+  group.add(dockMesh, dockLed);
+  interactableMeshes.push(dockMesh);
+
+  // Objective pickups (Fuses, Keycards, Batteries)
   const fuseGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.28, 10);
   const keyGeo = new THREE.BoxGeometry(0.22, 0.03, 0.14);
+  const battGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.2, 10);
   const fuseMat = new THREE.MeshStandardMaterial({
     color: 0xf59e0b,
     emissive: 0xd97706,
@@ -388,14 +411,20 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
     roughness: 0.2,
     metalness: 0.8,
   });
-  geometries.push(fuseGeo, keyGeo);
-  materials.push(fuseMat, keyMat);
+  const battMat = new THREE.MeshStandardMaterial({
+    color: 0x4ade80,
+    emissive: 0x22c55e,
+    emissiveIntensity: 1.5,
+    roughness: 0.25,
+    metalness: 0.7,
+  });
+  geometries.push(fuseGeo, keyGeo, battGeo);
+  materials.push(fuseMat, keyMat, battMat);
 
   for (const item of level.objectives.items) {
-    const mesh = new THREE.Mesh(
-      item.kind === 'fuse' ? fuseGeo : keyGeo,
-      item.kind === 'fuse' ? fuseMat : keyMat,
-    );
+    const geo = item.kind === 'fuse' ? fuseGeo : item.kind === 'battery' ? battGeo : keyGeo;
+    const mat = item.kind === 'fuse' ? fuseMat : item.kind === 'battery' ? battMat : keyMat;
+    const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set(item.x, item.y, item.z);
     if (item.kind === 'fuse') {
       mesh.rotation.z = Math.PI / 2;
@@ -507,6 +536,11 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
       const termActive = level.powerGrid.getConsumer(level.terminal.id)?.active ?? false;
       termMat.emissive.setHex(termActive ? 0x38bdf8 : 0x111827);
       termMat.emissiveIntensity = termActive ? 0.9 * dimFactor : 0.05;
+
+      const dockActive = level.powerGrid.getConsumer(level.chargingDock.id)?.active ?? false;
+      dockLedMat.color.setHex(dockActive ? 0x4ade80 : 0x64748b);
+      dockLedMat.emissive.setHex(dockActive ? 0x22c55e : 0x334155);
+      dockLedMat.emissiveIntensity = dockActive ? 1.8 : 0.4;
 
       for (const pv of pickupVisuals) {
         const item = level.objectives.items.find((i) => i.id === pv.id);
