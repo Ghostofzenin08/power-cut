@@ -363,12 +363,14 @@ body,
 }
 
 .setting-row select,
-.setting-row input[type='range'] {
-  width: 150px;
+.setting-row input[type='range'],
+.setting-row .text-input {
+  width: 160px;
   accent-color: #f59e0b;
 }
 
-.setting-row select {
+.setting-row select,
+.setting-row .text-input {
   padding: 5px 8px;
   background: #172030;
   color: #e2e8f0;
@@ -376,6 +378,10 @@ body,
   border-radius: 5px;
   font-family: inherit;
   font-size: 12px;
+}
+
+.menu-subtitle {
+  white-space: pre-line;
 }
 
 .setting-row input[type='checkbox'] {
