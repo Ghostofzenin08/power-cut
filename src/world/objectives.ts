@@ -79,7 +79,7 @@ export function getNightConfig(nightNumber: number): NightConfig {
 
 export interface PickupItemDef {
   id: string;
-  kind: 'fuse' | 'keycard';
+  kind: 'fuse' | 'keycard' | 'battery';
   keycardId?: string;
   label: string;
   x: number;
