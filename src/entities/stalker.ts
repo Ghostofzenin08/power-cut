@@ -108,13 +108,14 @@ export class Stalker {
     navGrid: NavGrid,
     lightState: LightStateManager,
     flashlight?: FlashlightBeam,
+    extraBeam?: FlashlightBeam,
   ): void {
     this.prevPos = { ...this.currPos };
     this.prevYaw = this.currYaw;
 
     if (this.caughtPlayer) return;
 
-    const lightResult = isEntityLit(this.currPos, this.height, lightState, flashlight);
+    const lightResult = isEntityLit(this.currPos, this.height, lightState, flashlight, extraBeam);
     this.isLit = lightResult.lit;
 
     // Freeze-in-light rule overrides movement
