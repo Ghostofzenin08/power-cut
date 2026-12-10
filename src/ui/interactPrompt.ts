@@ -16,6 +16,13 @@ export class InteractPrompt {
     document.body.appendChild(this.label);
   }
 
+  setHudVisible(visible: boolean): void {
+    this.crosshair.style.display = visible ? 'block' : 'none';
+    if (!visible) {
+      this.label.style.display = 'none';
+    }
+  }
+
   setPrompt(text: string | null): void {
     if (text === null) {
       this.label.style.display = 'none';
