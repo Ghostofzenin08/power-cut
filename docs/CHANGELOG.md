@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0] - Graphics, Lighting & Atmospheric Polish
+- Added Sobel normal-map generation (`src/world/normalMapMath.ts`) and paired normal/roughness maps, diegetic CRT screen texture, and volumetric beam gradient (`src/world/proceduralTextures.ts`).
+- Added volumetric fake-godray flashlight beam cone (`AdditiveBlending`) and anti-blowout spotlight tuning (`src/main.ts`).
+- Added emergency doorway header strips (visible in blackouts), keycard reader pads with red/green status LEDs, and ceiling vent grates (`src/world/levelBuilder.ts`).
+- Upgraded `StalkerVisual` (`src/entities/stalkerMesh.ts`) and `LurkerVisual` (`src/entities/entityVisuals.ts`) with articulated limb walk/skitter cycles and cold-blue freeze glow.
+- Added unit tests in `tests/v1_2.test.ts`.
+
 ## [1.1.0] - PostFX Performance, HUD & Onboarding Polish
 - Replaced `EffectComposer` with a custom `HalfFloatType` `WebGLRenderTarget` + fullscreen composite shader (`src/core/postProcessing.ts`) and cached light/scene render stats in `src/core/sceneManager.ts` so `F3` displays accurate draw calls/triangles and holds 60 FPS with PostFX enabled.
 - Fixed `.tutorial-banner` / `.power-hud` overlap, widened `.objectives-hud` (`288px`) with clean line formatting (`formatObjectiveLines`), hid gameplay HUDs during menus, and styled Settings controls in dark-slate/amber (`src/style.css`, `src/ui/menuSystem.ts`).
