@@ -25,6 +25,7 @@ import {
   writeSave,
   type SaveDataV1,
 } from './save/saveManager';
+import { evaluateShift } from './save/shiftStats';
 import { CctvOverlay } from './ui/cctvOverlay';
 import { DebugOverlay } from './ui/debugOverlay';
 import { InteractPrompt } from './ui/interactPrompt';
@@ -69,6 +70,7 @@ type TargetedInteractable =
   | { kind: 'switch'; roomId: string; label: string; isOn: boolean }
   | { kind: 'terminal'; terminalId: string; label: string; isOn: boolean }
   | { kind: 'charger'; chargerId: string; label: string; isOn: boolean }
+  | { kind: 'memo'; memoId: string; label: string }
   | { kind: 'generator'; label: string }
   | { kind: 'pickup'; itemId: string; label: string }
   | { kind: 'breaker'; label: string }
@@ -112,7 +114,8 @@ function bootstrap(): void {
   document.body.appendChild(controlHintPill);
 
   let currentNight = 1;
-  let level = createFacilityLevel(currentNight, 'power-cut-shift');
+  let activeSeed = 'power-cut-shift';
+  let level = createFacilityLevel(currentNight, activeSeed);
   let builtLevel = buildLevelScene(level);
   sceneManager.scene.add(builtLevel.group);
 
@@ -230,6 +233,9 @@ function bootstrap(): void {
   let tutFroze = false;
   let wasPointerLocked = false;
   let prevCctvMoveX = 0;
+  let shiftElapsedSeconds = 0;
+  let shiftBlackouts = 0;
+  let shiftFreezes = 0;
 
   const syncHudVisibility = (playing: boolean): void => {
     powerHud.setVisible(playing);
@@ -238,14 +244,15 @@ function bootstrap(): void {
     controlHintPill.style.display = playing && !inputManager.isPointerLocked() ? 'block' : 'none';
   };
 
-  const loadNight = (nightNumber: number): void => {
+  const loadNight = (nightNumber: number, seed = activeSeed): void => {
     currentNight = nightNumber;
+    activeSeed = seed;
     sceneManager.scene.remove(builtLevel.group);
     builtLevel.dispose();
     sceneManager.scene.remove(lightDebugView.mesh);
     lightDebugView.dispose();
 
-    level = createFacilityLevel(currentNight, 'power-cut-shift');
+    level = createFacilityLevel(currentNight, activeSeed);
     builtLevel = buildLevelScene(level);
     sceneManager.scene.add(builtLevel.group);
     beamMat.map = builtLevel.beamGradientTexture;
@@ -282,6 +289,9 @@ function bootstrap(): void {
     prevMimicState = '';
     prevEvent = 'none';
     prevBlackout = false;
+    shiftElapsedSeconds = 0;
+    shiftBlackouts = 0;
+    shiftFreezes = 0;
     cctv.close();
     cctvOverlay.setVisible(false);
     graceTimer.reset(5.0);
@@ -303,7 +313,14 @@ function bootstrap(): void {
       },
       onContinueGame: () => {
         audio.resume();
-        loadNight(currentSave?.currentNight ?? 1);
+        loadNight(currentSave?.currentNight ?? 1, currentSave?.seed ?? 'power-cut-shift');
+        menu.showNone();
+        syncHudVisibility(true);
+        inputManager.requestPointerLock();
+      },
+      onStartCustomShift: (nightNumber: number, seed: string) => {
+        audio.resume();
+        loadNight(nightNumber, seed);
         menu.showNone();
         syncHudVisibility(true);
         inputManager.requestPointerLock();
@@ -391,6 +408,7 @@ function bootstrap(): void {
       roomId?: string;
       terminalId?: string;
       chargerId?: string;
+      memoId?: string;
       itemId?: string;
       label?: string;
     };
@@ -436,6 +454,9 @@ function bootstrap(): void {
         label: data.label ?? 'Charging Dock',
         isOn: consumer.requestedOn,
       };
+    }
+    if (data.interactableType === 'memo' && data.memoId) {
+      return { kind: 'memo', memoId: data.memoId, label: data.label ?? 'Incident Memo' };
     }
     if (data.interactableType === 'generator') {
       return { kind: 'generator', label: data.label ?? 'Emergency Generator' };
@@ -569,6 +590,7 @@ function bootstrap(): void {
       }
 
       simTime += dt;
+      shiftElapsedSeconds += dt;
       const prevFeet = player.getFeetPosition();
       if (!cctv.isActive()) {
         player.update(dt, latestInput, level.colliders);
@@ -661,6 +683,17 @@ function bootstrap(): void {
             audio.playSwitchClick();
             tutInteracted = true;
           }
+        } else if (targeted.kind === 'memo') {
+          interactPrompt.setPrompt(`[E] Read ${targeted.label}`);
+          if (latestInput.interactPressed) {
+            const memo = level.memos.find((m) => m.id === targeted.memoId);
+            if (memo) {
+              memo.read = true;
+              audio.playPickupChime();
+              subtitles.push(`${memo.title}: ${memo.body}`, 6.5);
+              tutInteracted = true;
+            }
+          }
         } else if (targeted.kind === 'generator') {
           interactPrompt.setPrompt(`[E] Refuel ${targeted.label} (+30%)`);
           if (latestInput.interactPressed) {
@@ -727,6 +760,7 @@ function bootstrap(): void {
       }
 
       if (latestPower.isBlackout && !prevBlackout) {
+        shiftBlackouts += 1;
         subtitles.push('[Power Grid Blackout — Generator Empty]', 3.0);
       } else if (latestPower.activeEvent !== prevEvent && latestPower.activeEvent !== 'none') {
         subtitles.push(
@@ -768,6 +802,7 @@ function bootstrap(): void {
       if (sSnap) {
         threats.push({ x: sSnap.x, y: sSnap.y, z: sSnap.z });
         if (sSnap.state === 'frozen' && prevStalkerState !== 'frozen') {
+          shiftFreezes += 1;
           audio.playFreezeCut(sSnap);
           subtitles.push('[Stalker frozen in light]', 1.6);
           tutFroze = true;
@@ -777,6 +812,7 @@ function bootstrap(): void {
       if (lSnap) {
         threats.push({ x: lSnap.x, y: lSnap.y, z: lSnap.z });
         if (lSnap.state === 'frozen' && prevLurkerState !== 'frozen') {
+          shiftFreezes += 1;
           audio.playFreezeCut(lSnap);
           subtitles.push('[Lurker frozen in light]', 1.6);
           tutFroze = true;
@@ -786,6 +822,7 @@ function bootstrap(): void {
       if (mSnap) {
         threats.push({ x: mSnap.x, y: mSnap.y, z: mSnap.z });
         if (mSnap.state === 'frozen' && prevMimicState !== 'frozen') {
+          shiftFreezes += 1;
           audio.playFreezeCut(mSnap);
           tutFroze = true;
         }
@@ -822,10 +859,21 @@ function bootstrap(): void {
       if (level.objectives.getSnapshot().shiftComplete) {
         if (document.pointerLockElement) document.exitPointerLock();
         syncHudVisibility(false);
-        currentSave = recordNightCheckpoint(currentSave, currentNight);
+        const evaluation = evaluateShift({
+          elapsedSeconds: shiftElapsedSeconds,
+          fuelRemainingPercent: latestPower.fuelPercent,
+          blackoutsCount: shiftBlackouts,
+          freezesTriggered: shiftFreezes,
+        });
+        currentSave = recordNightCheckpoint(
+          currentSave,
+          currentNight,
+          activeSeed,
+          evaluation.grade,
+        );
         writeSave(currentSave);
         menu.setContinueNight(currentSave.currentNight);
-        menu.showVictory(currentNight, currentNight >= 4);
+        menu.showVictory(currentNight, currentNight >= 4, evaluation.summary);
         return;
       }
 
