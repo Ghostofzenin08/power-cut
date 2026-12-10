@@ -132,13 +132,14 @@ export class MenuSystem {
       'HOW TO PLAY — NIGHT SHIFT MANUAL',
       'Core Rule: Threats freeze in light and hunt in darkness.',
     );
+    card.classList.add('wide');
 
     const guide = document.createElement('div');
     guide.className = 'howto-body';
     guide.innerHTML = `
-      <p><strong>1. Objective:</strong> Find the <em>Lab Keycard</em> and <em>Power Fuses</em>, install the fuses in the <strong>Generator Bay Main Breaker</strong>, then escape through the <strong>Research Lab North Exit</strong>.</p>
-      <p><strong>2. Power Budget:</strong> Room lights, closed doors, and the Security Terminal share one generator. Turn off unused rooms (<code>[E]</code> on wall switches) to save fuel and avoid a blackout.</p>
-      <p><strong>3. Controls:</strong> <code>WASD</code> Move • <code>Shift</code> Sprint • <code>C</code> Crouch • <code>F</code> Flashlight • <code>E</code> Interact • <code>Esc</code> Pause</p>
+      <p><strong>1. Objective:</strong> Find the <strong>Lab Keycard</strong> and <strong>Power Fuses</strong>, install the fuses in the <strong>Generator Bay Main Breaker</strong>, then escape through the <strong>Research Lab North Exit</strong>.</p>
+      <p><strong>2. Power Budget:</strong> Room lights, closed doors, and the Security Terminal share one generator. Turn off unused rooms (<code>E</code> on wall switches) to save fuel and avoid a blackout.</p>
+      <p><strong>3. Controls:</strong> <code>WASD</code> Move • <code>Shift</code> Sprint • <code>C</code> Crouch • <code>F</code> Flashlight • <code>E</code> Interact • <code>P</code>/<code>Esc</code> Pause</p>
       <p><strong>4. Threats:</strong></p>
       <ul>
         <li><strong>Stalker:</strong> Hunts in darkness, freezes in light (hold beam 5.5s to force retreat).</li>
@@ -148,7 +149,7 @@ export class MenuSystem {
       </ul>
     `;
 
-    const backBtn = this.createButton('Back to Main Menu', 'primary', () => {
+    const backBtn = this.createButton('Back to Main Menu', 'secondary', () => {
       this.showMain();
     });
 
@@ -306,7 +307,7 @@ export class MenuSystem {
       ),
     );
 
-    const backBtn = this.createButton('Back', 'primary', () => {
+    const backBtn = this.createButton('Back', 'secondary', () => {
       if (this.settingsReturnScreen === 'pause') {
         this.showPause();
       } else {
