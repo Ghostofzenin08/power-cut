@@ -393,6 +393,30 @@ export function buildLevelScene(level: LevelState): BuiltLevel {
   group.add(dockMesh, dockLed);
   interactableMeshes.push(dockMesh);
 
+  // Incident Memo clipboards
+  const memoGeo = new THREE.BoxGeometry(0.24, 0.02, 0.32);
+  const memoMat = new THREE.MeshStandardMaterial({
+    color: 0xfef3c7,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.45,
+    roughness: 0.7,
+  });
+  geometries.push(memoGeo);
+  materials.push(memoMat);
+
+  for (const memo of level.memos) {
+    const memoMesh = new THREE.Mesh(memoGeo, memoMat);
+    memoMesh.position.set(memo.x, memo.y, memo.z);
+    memoMesh.rotation.y = 0.25;
+    memoMesh.userData = {
+      interactableType: 'memo',
+      memoId: memo.id,
+      label: memo.title,
+    };
+    group.add(memoMesh);
+    interactableMeshes.push(memoMesh);
+  }
+
   // Objective pickups (Fuses, Keycards, Batteries)
   const fuseGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.28, 10);
   const keyGeo = new THREE.BoxGeometry(0.22, 0.03, 0.14);
