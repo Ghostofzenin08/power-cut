@@ -52,6 +52,9 @@ export class PlayerController {
   private eyeHeight: number;
   private prevEyeHeight: number;
   private isCrouching = false;
+  private stamina = 100;
+  private readonly maxStamina = 100;
+  private exhausted = false;
   private bobPhase = 0;
   private bobAmount = 0;
   private prevBobAmount = 0;
@@ -118,13 +121,7 @@ export class PlayerController {
     const targetEye = this.isCrouching ? this.crouchEyeHeight : this.standingEyeHeight;
     this.eyeHeight = lerp(this.eyeHeight, targetEye, Math.min(1, dt * 12));
 
-    // Horizontal movement
-    const speed = this.isCrouching
-      ? this.crouchSpeed
-      : input.sprint
-        ? this.sprintSpeed
-        : this.walkSpeed;
-
+    // Horizontal movement & stamina
     const fwdX = -Math.sin(this.curr.yaw);
     const fwdZ = -Math.cos(this.curr.yaw);
     const rightX = Math.cos(this.curr.yaw);
@@ -133,6 +130,26 @@ export class PlayerController {
     const moveLen = Math.hypot(input.moveX, input.moveY);
     const normX = moveLen > 1 ? input.moveX / moveLen : input.moveX;
     const normY = moveLen > 1 ? input.moveY / moveLen : input.moveY;
+    const wantsSprint = input.sprint && !this.isCrouching && !this.exhausted && moveLen > 0.1;
+
+    if (wantsSprint) {
+      this.stamina = Math.max(0, this.stamina - 28 * dt);
+      if (this.stamina === 0) {
+        this.exhausted = true;
+      }
+    } else {
+      const regen = this.isCrouching ? 24 : 18;
+      this.stamina = Math.min(this.maxStamina, this.stamina + regen * dt);
+      if (this.exhausted && this.stamina >= 25) {
+        this.exhausted = false;
+      }
+    }
+
+    const speed = this.isCrouching
+      ? this.crouchSpeed
+      : wantsSprint
+        ? this.sprintSpeed
+        : this.walkSpeed;
 
     const targetX = this.curr.x + (fwdX * normY + rightX * normX) * speed * dt;
     const targetZ = this.curr.z + (fwdZ * normY + rightZ * normX) * speed * dt;
@@ -187,6 +204,14 @@ export class PlayerController {
 
   get crouching(): boolean {
     return this.isCrouching;
+  }
+
+  get staminaPercent(): number {
+    return (this.stamina / this.maxStamina) * 100;
+  }
+
+  get isExhausted(): boolean {
+    return this.exhausted;
   }
 
   getInterpolatedPose(alpha: number): PlayerPose {
