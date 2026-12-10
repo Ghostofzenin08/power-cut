@@ -61,6 +61,10 @@ export class PowerHud {
     document.body.appendChild(this.root);
   }
 
+  setVisible(visible: boolean): void {
+    this.root.style.display = visible ? 'flex' : 'none';
+  }
+
   update(power: PowerSnapshot, batteryPercent: number, flashlightOn: boolean): void {
     // Fuel
     this.fuelFill.style.width = `${power.fuelPercent.toFixed(1)}%`;
