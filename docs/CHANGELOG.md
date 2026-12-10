@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.0] - PostFX Performance, HUD & Onboarding Polish
+- Replaced `EffectComposer` with a custom `HalfFloatType` `WebGLRenderTarget` + fullscreen composite shader (`src/core/postProcessing.ts`) and cached light/scene render stats in `src/core/sceneManager.ts` so `F3` displays accurate draw calls/triangles and holds 60 FPS with PostFX enabled.
+- Fixed `.tutorial-banner` / `.power-hud` overlap, widened `.objectives-hud` (`288px`) with clean line formatting (`formatObjectiveLines`), hid gameplay HUDs during menus, and styled Settings controls in dark-slate/amber (`src/style.css`, `src/ui/menuSystem.ts`).
+- Added `[P]` / `Escape` pause toggle, mouse-drag look fallback when pointer lock is unavailable (`src/core/input.ts`), a 5-second shift-start fuel grace timer (`src/power/shiftGrace.ts`), and Security Desk Lamp + starting flashlight ON in `src/main.ts` and `src/world/levelBuilder.ts`.
+- Added unit tests in `tests/v1_1.test.ts`.
+
 ## [1.0.0] - Phase 9: Save, Optimization, and Release
 - Added versioned save/load checkpoints (`src/save/saveManager.ts`) with safe migration and `Continue Shift (Night X)` on the Main Menu.
 - Configured Vite `manualChunks` (`three-vendor` split) and relative `base: './'` in `vite.config.ts`.
