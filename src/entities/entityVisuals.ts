@@ -9,6 +9,7 @@ import type { MimicSnapshot } from './mimic';
 export class LurkerVisual {
   readonly group = new THREE.Group();
   private readonly body = new THREE.Group();
+  private readonly legs: THREE.Mesh[] = [];
   private readonly eyeMat: THREE.MeshStandardMaterial;
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
@@ -53,6 +54,7 @@ export class LurkerVisual {
       const leg = new THREE.Mesh(legGeo, skinMat);
       leg.position.set(lx, 0.28, lz);
       leg.castShadow = true;
+      this.legs.push(leg);
       this.body.add(leg);
     }
 
@@ -72,12 +74,17 @@ export class LurkerVisual {
       this.body.position.set(Math.sin(snap.stutterPhase) * 0.025, 0, 0);
       this.eyeMat.color.setHex(0xe9d5ff);
       this.eyeMat.emissiveIntensity = 0.5 + Math.sin(snap.stutterPhase) * 0.35;
-    } else if (snap.state === 'hunt') {
-      this.body.position.set(0, Math.abs(Math.sin(elapsed * 11)) * 0.06, 0);
+    } else if (snap.state === 'hunt' || snap.state === 'retreat') {
+      const skitter = Math.sin(elapsed * 14);
+      this.body.position.set(0, Math.abs(skitter) * 0.06, 0);
+      this.legs.forEach((leg, idx) => {
+        leg.rotation.x = (idx % 2 === 0 ? 1 : -1) * skitter * 0.55;
+      });
       this.eyeMat.color.setHex(0xf43f5e);
       this.eyeMat.emissiveIntensity = 2.8;
     } else {
       this.body.position.set(0, -0.08, 0);
+      for (const leg of this.legs) leg.rotation.x = 0;
       this.eyeMat.color.setHex(0xc084fc);
       this.eyeMat.emissiveIntensity = 1.2;
     }
