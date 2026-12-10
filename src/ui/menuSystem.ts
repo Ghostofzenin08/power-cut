@@ -1,10 +1,12 @@
 import type { GameSettings, QualityPreset } from './settings';
 
-export type MenuScreen = 'none' | 'main' | 'pause' | 'settings' | 'howto' | 'death' | 'victory';
+export type MenuScreen =
+  'none' | 'main' | 'pause' | 'settings' | 'howto' | 'custom' | 'death' | 'victory';
 
 export interface MenuCallbacks {
   onStartNewGame: () => void;
   onContinueGame: () => void;
+  onStartCustomShift: (nightNumber: number, seed: string) => void;
   onResume: () => void;
   onRestartNight: () => void;
   onNextNight: () => void;
@@ -114,12 +116,62 @@ export class MenuSystem {
     const howToBtn = this.createButton('How to Play', 'secondary', () => {
       this.showHowToPlay();
     });
+    const customBtn = this.createButton('Custom Shift (Seed & Night)', 'secondary', () => {
+      this.showCustomShift();
+    });
     const settingsBtn = this.createButton('Settings & Accessibility', 'secondary', () => {
       this.settingsReturnScreen = 'main';
       this.showSettings();
     });
 
-    card.append(startBtn, howToBtn, settingsBtn);
+    card.append(startBtn, howToBtn, customBtn, settingsBtn);
+    this.backdrop.appendChild(card);
+  }
+
+  private showCustomShift(): void {
+    this.currentScreen = 'custom';
+    this.backdrop.style.display = 'flex';
+    this.backdrop.innerHTML = '';
+
+    const card = this.createCard(
+      'CUSTOM SHIFT',
+      'Pick any Night difficulty and shareable Seed for procedural item & entity placement.',
+    );
+
+    const form = document.createElement('div');
+    form.className = 'settings-form';
+
+    let selectedNight = 1;
+    let seedValue = 'power-cut-shift';
+
+    form.appendChild(
+      this.createSelectRow('Night Difficulty', ['1', '2', '3', '4'], '1', (val) => {
+        selectedNight = Number(val) || 1;
+      }),
+    );
+
+    const seedRow = document.createElement('label');
+    seedRow.className = 'setting-row';
+    const seedSpan = document.createElement('span');
+    seedSpan.textContent = 'Facility Seed';
+    const seedInput = document.createElement('input');
+    seedInput.type = 'text';
+    seedInput.value = seedValue;
+    seedInput.className = 'text-input';
+    seedInput.addEventListener('input', () => {
+      seedValue = seedInput.value.trim() || 'power-cut-shift';
+    });
+    seedRow.append(seedSpan, seedInput);
+    form.appendChild(seedRow);
+
+    const launchBtn = this.createButton('Launch Custom Shift', 'primary', () => {
+      this.callbacks.onStartCustomShift(selectedNight, seedValue);
+    });
+    const backBtn = this.createButton('Back', 'secondary', () => {
+      this.showMain();
+    });
+
+    card.append(form, launchBtn, backBtn);
     this.backdrop.appendChild(card);
   }
 
@@ -211,18 +263,18 @@ export class MenuSystem {
     this.backdrop.appendChild(card);
   }
 
-  showVictory(nightNumber: number, isFinalNight: boolean): void {
+  showVictory(nightNumber: number, isFinalNight: boolean, evalSummary?: string): void {
     this.currentScreen = 'victory';
     this.tutorialBanner.style.display = 'none';
     this.backdrop.style.display = 'flex';
     this.backdrop.innerHTML = '';
 
-    const card = this.createCard(
-      `NIGHT ${nightNumber} SURVIVED`,
-      isFinalNight
-        ? 'You survived all 4 nights and restored the facility grid!'
-        : 'Breaker restored and airlock reached. Prepare for the next shift.',
-    );
+    const baseText = isFinalNight
+      ? 'You survived all 4 nights and restored the facility grid!'
+      : 'Breaker restored and airlock reached. Prepare for the next shift.';
+    const subtitle = evalSummary ? `${evalSummary}\n\n${baseText}` : baseText;
+
+    const card = this.createCard(`NIGHT ${nightNumber} SURVIVED`, subtitle);
     card.classList.add('success');
 
     if (!isFinalNight) {
