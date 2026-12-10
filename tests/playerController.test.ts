@@ -12,6 +12,7 @@ function makeInput(overrides: Partial<InputSnapshot> = {}): InputSnapshot {
     sprint: false,
     crouch: false,
     interactPressed: false,
+    altInteractPressed: false,
     flashlightPressed: false,
     restartPressed: false,
     nextNightPressed: false,
