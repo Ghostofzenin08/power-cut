@@ -25,6 +25,7 @@ import {
   writeSave,
   type SaveDataV1,
 } from './save/saveManager';
+import { CctvOverlay } from './ui/cctvOverlay';
 import { DebugOverlay } from './ui/debugOverlay';
 import { InteractPrompt } from './ui/interactPrompt';
 import { MenuSystem } from './ui/menuSystem';
@@ -33,6 +34,7 @@ import { PowerHud } from './ui/powerHud';
 import { loadSettings, saveSettings, type GameSettings } from './ui/settings';
 import { SubtitlesOverlay } from './ui/subtitles';
 import { TutorialManager } from './ui/tutorialManager';
+import { CctvSystem } from './world/cctvSystem';
 import type { Vec3Like } from './world/collision';
 import { buildLevelScene } from './world/levelBuilder';
 import {
@@ -66,6 +68,7 @@ type TargetedInteractable =
     }
   | { kind: 'switch'; roomId: string; label: string; isOn: boolean }
   | { kind: 'terminal'; terminalId: string; label: string; isOn: boolean }
+  | { kind: 'charger'; chargerId: string; label: string; isOn: boolean }
   | { kind: 'generator'; label: string }
   | { kind: 'pickup'; itemId: string; label: string }
   | { kind: 'breaker'; label: string }
@@ -97,6 +100,8 @@ function bootstrap(): void {
   const powerHud = new PowerHud();
   const objectivesHud = new ObjectivesHud();
   const subtitles = new SubtitlesOverlay();
+  const cctvOverlay = new CctvOverlay();
+  const cctv = new CctvSystem();
   const tutorial = new TutorialManager(true);
   const graceTimer = new ShiftGraceTimer(5.0);
 
@@ -179,6 +184,12 @@ function bootstrap(): void {
   });
   const volumetricBeam = new THREE.Mesh(beamGeo, beamMat);
   sceneManager.scene.add(volumetricBeam);
+
+  // Non-shadow IR Floodlight for active CCTV camera view
+  const cctvIrLight = new THREE.SpotLight(0x86efac, 0, 16, (36 * Math.PI) / 180, 0.55, 1.4);
+  cctvIrLight.castShadow = false;
+  sceneManager.scene.add(cctvIrLight);
+  sceneManager.scene.add(cctvIrLight.target);
   sceneManager.refreshLightCounts();
 
   const applySettings = (next: GameSettings): void => {
@@ -218,6 +229,7 @@ function bootstrap(): void {
   let tutInteracted = false;
   let tutFroze = false;
   let wasPointerLocked = false;
+  let prevCctvMoveX = 0;
 
   const syncHudVisibility = (playing: boolean): void => {
     powerHud.setVisible(playing);
@@ -270,6 +282,8 @@ function bootstrap(): void {
     prevMimicState = '';
     prevEvent = 'none';
     prevBlackout = false;
+    cctv.close();
+    cctvOverlay.setVisible(false);
     graceTimer.reset(5.0);
     tutorial.reset(currentNight === 1);
   };
@@ -376,6 +390,7 @@ function bootstrap(): void {
       doorId?: string;
       roomId?: string;
       terminalId?: string;
+      chargerId?: string;
       itemId?: string;
       label?: string;
     };
@@ -409,6 +424,16 @@ function bootstrap(): void {
         kind: 'terminal',
         terminalId: data.terminalId,
         label: data.label ?? 'Security Terminal',
+        isOn: consumer.requestedOn,
+      };
+    }
+    if (data.interactableType === 'charger' && data.chargerId) {
+      const consumer = level.powerGrid.getConsumer(data.chargerId);
+      if (!consumer) return null;
+      return {
+        kind: 'charger',
+        chargerId: data.chargerId,
+        label: data.label ?? 'Charging Dock',
         isOn: consumer.requestedOn,
       };
     }
@@ -450,6 +475,11 @@ function bootstrap(): void {
       }
 
       if (latestInput.pausePressed) {
+        if (cctv.isActive()) {
+          cctv.close();
+          cctvOverlay.setVisible(false);
+          return;
+        }
         if (menu.screen === 'none') {
           if (document.pointerLockElement) document.exitPointerLock();
           menu.showPause();
@@ -493,10 +523,33 @@ function bootstrap(): void {
         return;
       }
 
-      if (latestInput.flashlightPressed) {
-        flashlight.toggle();
-        audio.playSwitchClick();
-        tutFlashlight = true;
+      if (cctv.isActive()) {
+        if (latestInput.interactPressed) {
+          cctv.close();
+          cctvOverlay.setVisible(false);
+          audio.playSwitchClick();
+        } else {
+          if (latestInput.flashlightPressed) {
+            cctv.toggleIrFloodlight();
+            audio.playSwitchClick();
+          }
+          if (latestInput.moveX > 0.5 && prevCctvMoveX <= 0.5) {
+            cctv.nextCamera();
+            audio.playSwitchClick();
+          } else if (latestInput.moveX < -0.5 && prevCctvMoveX >= -0.5) {
+            cctv.prevCamera();
+            audio.playSwitchClick();
+          }
+        }
+        prevCctvMoveX = latestInput.moveX;
+        interactPrompt.setPrompt(null);
+      } else {
+        prevCctvMoveX = 0;
+        if (latestInput.flashlightPressed) {
+          flashlight.toggle();
+          audio.playSwitchClick();
+          tutFlashlight = true;
+        }
       }
       if (latestInput.powerEventTestPressed) {
         if (testEventCycle === 0) level.powerGrid.triggerEvent('brownout', 8);
@@ -517,7 +570,9 @@ function bootstrap(): void {
 
       simTime += dt;
       const prevFeet = player.getFeetPosition();
-      player.update(dt, latestInput, level.colliders);
+      if (!cctv.isActive()) {
+        player.update(dt, latestInput, level.colliders);
+      }
       const postFeet = player.getFeetPosition();
       const movedDist = Math.hypot(postFeet.x - prevFeet.x, postFeet.z - prevFeet.z);
 
@@ -535,9 +590,12 @@ function bootstrap(): void {
       if (!graceTimer.isActive()) {
         flashlight.update(dt);
       }
+      if (level.powerGrid.getConsumer(level.chargingDock.id)?.active) {
+        flashlight.recharge(18 * dt);
+      }
 
       const objSnap = level.objectives.getSnapshot();
-      const targeted = getTargetedInteractable();
+      const targeted = cctv.isActive() ? null : getTargetedInteractable();
       if (targeted) {
         if (targeted.kind === 'door') {
           if (
@@ -571,12 +629,35 @@ function bootstrap(): void {
             tutInteracted = true;
           }
         } else if (targeted.kind === 'terminal') {
+          if (latestPower.isBlackout) {
+            interactPrompt.setPrompt(`${targeted.label} (NO POWER)`);
+          } else if (targeted.isOn) {
+            interactPrompt.setPrompt(`[E] Open CCTV Monitor  |  [Q] Power OFF (280W)`);
+            if (latestInput.interactPressed) {
+              cctv.open(true);
+              cctvOverlay.setVisible(true);
+              audio.playSwitchClick();
+              tutInteracted = true;
+            } else if (latestInput.altInteractPressed) {
+              level.powerGrid.setConsumerRequested(targeted.terminalId, false);
+              audio.playSwitchClick();
+              tutInteracted = true;
+            }
+          } else {
+            interactPrompt.setPrompt(`[E] Power ON ${targeted.label} (280W)`);
+            if (latestInput.interactPressed) {
+              level.powerGrid.setConsumerRequested(targeted.terminalId, true);
+              audio.playSwitchClick();
+              tutInteracted = true;
+            }
+          }
+        } else if (targeted.kind === 'charger') {
           const disabledHint = latestPower.isBlackout ? ' (NO POWER)' : '';
           interactPrompt.setPrompt(
-            `[E] Turn ${targeted.isOn ? 'OFF' : 'ON'} ${targeted.label}${disabledHint}`,
+            `[E] ${targeted.isOn ? 'Stop Charging' : 'Dock Flashlight (180W)'}${disabledHint}`,
           );
           if (latestInput.interactPressed) {
-            level.powerGrid.setConsumerRequested(targeted.terminalId, !targeted.isOn);
+            level.powerGrid.setConsumerRequested(targeted.chargerId, !targeted.isOn);
             audio.playSwitchClick();
             tutInteracted = true;
           }
@@ -591,7 +672,10 @@ function bootstrap(): void {
         } else if (targeted.kind === 'pickup') {
           interactPrompt.setPrompt(`[E] Pick up ${targeted.label}`);
           if (latestInput.interactPressed) {
-            level.objectives.collectItem(targeted.itemId);
+            const picked = level.objectives.collectItem(targeted.itemId);
+            if (picked?.kind === 'battery') {
+              flashlight.recharge(35);
+            }
             audio.playPickupChime();
             subtitles.push(`[Collected ${targeted.label}]`, 1.8);
             tutInteracted = true;
@@ -633,6 +717,15 @@ function bootstrap(): void {
       latestPower = level.powerGrid.update(graceTimer.isActive() ? 0 : dt);
       syncLightingFromPower(level);
 
+      if (cctv.isActive() && !(level.powerGrid.getConsumer(level.terminal.id)?.active ?? false)) {
+        cctv.close();
+        cctvOverlay.setVisible(false);
+        subtitles.push('[CCTV Signal Lost — Terminal Unpowered]', 2.2);
+      }
+      if (cctv.isActive()) {
+        cctvOverlay.update(cctv.getCurrentCamera(), cctv.isIrFloodlightOn());
+      }
+
       if (latestPower.isBlackout && !prevBlackout) {
         subtitles.push('[Power Grid Blackout — Generator Empty]', 3.0);
       } else if (latestPower.activeEvent !== prevEvent && latestPower.activeEvent !== 'none') {
@@ -647,11 +740,12 @@ function bootstrap(): void {
       prevEvent = latestPower.activeEvent;
 
       const beam = getCurrentFlashlightBeam();
+      const cctvIrBeam = cctv.getActiveIrBeam();
       const eye = player.getEyePosition();
       const lookDir = player.getLookDirection();
 
-      stalker?.update(dt, postFeet, level.navGrid, level.lightState, beam);
-      lurker?.update(dt, postFeet, level.navGrid, level.lightState, beam);
+      stalker?.update(dt, postFeet, level.navGrid, level.lightState, beam, cctvIrBeam);
+      lurker?.update(dt, postFeet, level.navGrid, level.lightState, beam, cctvIrBeam);
       mimic?.update(
         dt,
         postFeet,
@@ -661,6 +755,7 @@ function bootstrap(): void {
         level.navGrid,
         level.lightState,
         beam,
+        cctvIrBeam,
       );
       lightEater?.update(dt, level.navGrid, level.lightState, level.powerGrid, beam);
 
@@ -702,18 +797,24 @@ function bootstrap(): void {
 
       if (sSnap?.caughtPlayer) {
         if (document.pointerLockElement) document.exitPointerLock();
+        cctv.close();
+        cctvOverlay.setVisible(false);
         syncHudVisibility(false);
         menu.showDeath('stalker');
         return;
       }
       if (lSnap?.caughtPlayer) {
         if (document.pointerLockElement) document.exitPointerLock();
+        cctv.close();
+        cctvOverlay.setVisible(false);
         syncHudVisibility(false);
         menu.showDeath('lurker');
         return;
       }
       if (mSnap?.caughtPlayer) {
         if (document.pointerLockElement) document.exitPointerLock();
+        cctv.close();
+        cctvOverlay.setVisible(false);
         syncHudVisibility(false);
         menu.showDeath('mimic');
         return;
@@ -784,23 +885,36 @@ function bootstrap(): void {
     },
     onRender: (alpha: number, frameDt: number) => {
       const pose = player.getInterpolatedPose(alpha);
-      sceneManager.camera.position.set(pose.x, pose.y, pose.z);
-      sceneManager.camera.rotation.y = pose.yaw;
-      sceneManager.camera.rotation.x = pose.pitch;
 
-      const cosPitch = Math.cos(pose.pitch);
-      const lookX = -Math.sin(pose.yaw) * cosPitch;
-      const lookY = Math.sin(pose.pitch);
-      const lookZ = -Math.cos(pose.yaw) * cosPitch;
-      spotLight.position.set(pose.x, pose.y - 0.08, pose.z);
-      spotLight.target.position.set(pose.x + lookX * 4, pose.y + lookY * 4, pose.z + lookZ * 4);
-      spotLight.intensity = flashlight.isOn ? 10.5 * flashlight.intensity : 0;
+      if (cctv.isActive()) {
+        const cam = cctv.getCurrentCamera();
+        sceneManager.camera.position.set(cam.position.x, cam.position.y, cam.position.z);
+        sceneManager.camera.lookAt(cam.lookAt.x, cam.lookAt.y, cam.lookAt.z);
+        volumetricBeam.visible = false;
+        spotLight.intensity = 0;
 
-      volumetricBeam.visible = flashlight.isOn && flashlight.intensity > 0.1;
-      if (volumetricBeam.visible) {
-        volumetricBeam.position.set(pose.x, pose.y - 0.08, pose.z);
-        volumetricBeam.lookAt(pose.x + lookX * 4, pose.y + lookY * 4, pose.z + lookZ * 4);
-        beamMat.opacity = 0.14 * flashlight.intensity;
+        cctvIrLight.position.set(cam.position.x, cam.position.y, cam.position.z);
+        cctvIrLight.target.position.set(cam.lookAt.x, cam.lookAt.y, cam.lookAt.z);
+        cctvIrLight.intensity = cctv.isIrFloodlightOn() ? 16 : 0;
+      } else {
+        sceneManager.camera.position.set(pose.x, pose.y, pose.z);
+        sceneManager.camera.rotation.set(pose.pitch, pose.yaw, 0, 'YXZ');
+
+        const cosPitch = Math.cos(pose.pitch);
+        const lookX = -Math.sin(pose.yaw) * cosPitch;
+        const lookY = Math.sin(pose.pitch);
+        const lookZ = -Math.cos(pose.yaw) * cosPitch;
+        spotLight.position.set(pose.x, pose.y - 0.08, pose.z);
+        spotLight.target.position.set(pose.x + lookX * 4, pose.y + lookY * 4, pose.z + lookZ * 4);
+        spotLight.intensity = flashlight.isOn ? 10.5 * flashlight.intensity : 0;
+        cctvIrLight.intensity = 0;
+
+        volumetricBeam.visible = flashlight.isOn && flashlight.intensity > 0.1;
+        if (volumetricBeam.visible) {
+          volumetricBeam.position.set(pose.x, pose.y - 0.08, pose.z);
+          volumetricBeam.lookAt(pose.x + lookX * 4, pose.y + lookY * 4, pose.z + lookZ * 4);
+          beamMat.opacity = 0.14 * flashlight.intensity;
+        }
       }
 
       const stalkerSnap = stalker?.getSnapshot(alpha);
