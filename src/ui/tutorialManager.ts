@@ -54,13 +54,13 @@ export class TutorialManager {
     if (!this.enabled || this.step >= 4) return null;
     switch (this.step) {
       case 0:
-        return 'TRAINING 1/4: Move with [WASD] and toggle your Flashlight with [F]';
+        return 'TUTORIAL 1/4: Click to look around, move with [WASD], and toggle Flashlight [F]';
       case 1:
-        return 'TRAINING 2/4: Press [E] on doors, wall light switches, and glowing pickups';
+        return 'TUTORIAL 2/4: Press [E] on doors, wall light switches, pickups, or the CCTV Terminal';
       case 2:
-        return 'CORE RULE: Entities freeze in light and hunt in darkness — watch your Power Load!';
+        return 'TUTORIAL 3/4: Entities freeze in light and hunt in darkness — watch Generator Fuel & Power Load!';
       case 3:
-        return 'OBJECTIVE: Grab Lab Keycard & Fuses, restore the Generator Bay Breaker, then exit North';
+        return 'TUTORIAL 4/4: Collect Lab Keycard & Fuses, install at Generator Bay Breaker, then exit North ([P] = Guide)';
       default:
         return null;
     }
