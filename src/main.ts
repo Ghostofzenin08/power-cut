@@ -109,7 +109,8 @@ function bootstrap(): void {
 
   const controlHintPill = document.createElement('div');
   controlHintPill.className = 'control-hint-pill';
-  controlHintPill.textContent = 'Click canvas for mouse-look • Drag to turn • [P] Pause';
+  controlHintPill.textContent =
+    'Click canvas for mouse-look • Drag to turn • [P] Pause & Field Guide';
   controlHintPill.style.display = 'none';
   document.body.appendChild(controlHintPill);
 
@@ -295,6 +296,10 @@ function bootstrap(): void {
     cctv.close();
     cctvOverlay.setVisible(false);
     graceTimer.reset(5.0);
+    tutMoved = false;
+    tutFlashlight = false;
+    tutInteracted = false;
+    tutFroze = false;
     tutorial.reset(currentNight === 1);
   };
 
