@@ -3,6 +3,8 @@ import type { GameSettings, QualityPreset } from './settings';
 export type MenuScreen =
   'none' | 'main' | 'pause' | 'settings' | 'howto' | 'custom' | 'death' | 'victory';
 
+type GuideTab = 'goal' | 'controls' | 'power' | 'threats';
+
 export interface MenuCallbacks {
   onStartNewGame: () => void;
   onContinueGame: () => void;
@@ -33,6 +35,8 @@ export class MenuSystem {
   private readonly tutorialBanner: HTMLDivElement;
   private currentScreen: MenuScreen = 'main';
   private settingsReturnScreen: 'main' | 'pause' = 'main';
+  private guideReturnScreen: 'main' | 'pause' = 'main';
+  private activeGuideTab: GuideTab = 'goal';
   private settings: GameSettings;
   private continueNight: number | null = null;
   private readonly callbacks: MenuCallbacks;
@@ -102,6 +106,7 @@ export class MenuSystem {
         () => {
           this.callbacks.onContinueGame();
         },
+        'Resume from your last saved night checkpoint.',
       );
       card.append(contBtn);
     }
@@ -112,17 +117,35 @@ export class MenuSystem {
       () => {
         this.callbacks.onStartNewGame();
       },
+      'New run with interactive on-screen tutorial hints.',
     );
-    const howToBtn = this.createButton('How to Play', 'secondary', () => {
-      this.showHowToPlay();
-    });
-    const customBtn = this.createButton('Custom Shift (Seed & Night)', 'secondary', () => {
-      this.showCustomShift();
-    });
-    const settingsBtn = this.createButton('Settings & Accessibility', 'secondary', () => {
-      this.settingsReturnScreen = 'main';
-      this.showSettings();
-    });
+    const howToBtn = this.createButton(
+      'How to Play & Field Guide',
+      'secondary',
+      () => {
+        this.guideReturnScreen = 'main';
+        this.activeGuideTab = 'goal';
+        this.showHowToPlay();
+      },
+      'Map, controls, power grid, menu options & threats.',
+    );
+    const customBtn = this.createButton(
+      'Custom Shift (Seed & Night)',
+      'secondary',
+      () => {
+        this.showCustomShift();
+      },
+      'Pick any Night (1–4) or share a seed with friends.',
+    );
+    const settingsBtn = this.createButton(
+      'Settings & Accessibility',
+      'secondary',
+      () => {
+        this.settingsReturnScreen = 'main';
+        this.showSettings();
+      },
+      'Graphics, mouse sensitivity, volume, subtitles & safety.',
+    );
 
     card.append(startBtn, howToBtn, customBtn, settingsBtn);
     this.backdrop.appendChild(card);
@@ -181,32 +204,150 @@ export class MenuSystem {
     this.backdrop.innerHTML = '';
 
     const card = this.createCard(
-      'HOW TO PLAY — NIGHT SHIFT MANUAL',
-      'Core Rule: Threats freeze in light and hunt in darkness.',
+      'HOW TO PLAY — FIELD GUIDE',
+      'Core Rule: Threats freeze when lit and hunt in darkness.',
     );
     card.classList.add('wide');
 
-    const guide = document.createElement('div');
-    guide.className = 'howto-body';
-    guide.innerHTML = `
-      <p><strong>1. Objective:</strong> Find the <strong>Lab Keycard</strong> and <strong>Power Fuses</strong>, install the fuses in the <strong>Generator Bay Main Breaker</strong>, then escape through the <strong>Research Lab North Exit</strong>.</p>
-      <p><strong>2. Power Budget:</strong> Room lights, closed doors, and the Security Terminal share one generator. Turn off unused rooms (<code>E</code> on wall switches) to save fuel and avoid a blackout.</p>
-      <p><strong>3. Controls:</strong> <code>WASD</code> Move • <code>Shift</code> Sprint • <code>C</code> Crouch • <code>F</code> Flashlight • <code>E</code> Interact • <code>P</code>/<code>Esc</code> Pause</p>
-      <p><strong>4. Threats:</strong></p>
-      <ul>
-        <li><strong>Stalker:</strong> Hunts in darkness, freezes in light (hold beam 5.5s to force retreat).</li>
-        <li><strong>Lurker:</strong> Ambushes from dark corners—sweep rooms with your flashlight first.</li>
-        <li><strong>Mimic:</strong> Disguised as a crate—moves only when unseen AND unlit.</li>
-        <li><strong>Light-eater:</strong> Drains fuel from active lights—lure with flashlight or lock behind doors.</li>
-      </ul>
-    `;
+    const tabs = document.createElement('div');
+    tabs.className = 'guide-tabs';
 
-    const backBtn = this.createButton('Back to Main Menu', 'secondary', () => {
-      this.showMain();
-    });
+    const tabDefs: readonly { id: GuideTab; label: string }[] = [
+      { id: 'goal', label: 'Goal & Map' },
+      { id: 'controls', label: 'Controls' },
+      { id: 'power', label: 'Power & Options' },
+      { id: 'threats', label: 'Threats & Nights' },
+    ];
 
-    card.append(guide, backBtn);
+    for (const def of tabDefs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `guide-tab${this.activeGuideTab === def.id ? ' active' : ''}`;
+      btn.textContent = def.label;
+      btn.addEventListener('click', () => {
+        this.activeGuideTab = def.id;
+        this.showHowToPlay();
+      });
+      tabs.appendChild(btn);
+    }
+
+    const body = document.createElement('div');
+    body.className = 'howto-body guide-panel';
+    body.innerHTML = this.renderGuideTab(this.activeGuideTab);
+
+    const actions = document.createElement('div');
+    actions.className = 'guide-actions';
+
+    if (this.guideReturnScreen === 'main') {
+      actions.appendChild(
+        this.createButton('Start Guided Night 1', 'primary', () => {
+          this.callbacks.onStartNewGame();
+        }),
+      );
+    }
+    actions.appendChild(
+      this.createButton(
+        this.guideReturnScreen === 'pause' ? 'Back to Pause Menu' : 'Back to Main Menu',
+        'secondary',
+        () => {
+          if (this.guideReturnScreen === 'pause') {
+            this.showPause();
+          } else {
+            this.showMain();
+          }
+        },
+      ),
+    );
+
+    card.append(tabs, body, actions);
     this.backdrop.appendChild(card);
+  }
+
+  private renderGuideTab(tab: GuideTab): string {
+    switch (tab) {
+      case 'goal':
+        return `
+          <div class="guide-highlight">
+            <strong>Your Goal:</strong> Collect the <strong>Keycard(s)</strong> &amp; <strong>Power Fuses</strong>, install the fuses in the <strong>Generator Bay Breaker</strong>, then escape through the <strong>Research Lab North Exit</strong>.
+          </div>
+          <div class="guide-steps">
+            <div><strong>1. First 5 Seconds:</strong> Safe grace period (no fuel or battery drain until you open a door or 5s pass).</div>
+            <div><strong>2. Explore &amp; Loot:</strong> Check the Security Office, Main Corridor, and Storage Room for glowing <strong>Keycards</strong>, <strong>Fuses</strong>, and <strong>Batteries</strong> (+35%).</div>
+            <div><strong>3. Restore Power:</strong> Bring fuses to the <strong>Main Breaker Panel</strong> in the Generator Bay and press <code>E</code>.</div>
+            <div><strong>4. Escape:</strong> Unlock the <strong>Research Lab</strong> door with the Lab Keycard and press <code>E</code> on the north <strong>Exit Airlock</strong>.</div>
+          </div>
+          <div class="mini-map" aria-label="Facility room map">
+            <div class="map-row">
+              <div class="map-room lab"><strong>RESEARCH LAB</strong><span>North Exit Airlock<br/>(Lab Keycard)</span></div>
+            </div>
+            <div class="map-row mid">
+              <div class="map-room storage"><strong>STORAGE</strong><span>Low duct [C]<br/>Loot &amp; crates</span></div>
+              <div class="map-room corridor"><strong>MAIN CORRIDOR</strong><span>Central hub<br/>Wall switches</span></div>
+              <div class="map-room generator"><strong>GENERATOR BAY</strong><span>Refuel (+30%)<br/>Main Breaker</span></div>
+            </div>
+            <div class="map-row">
+              <div class="map-room security"><strong>SECURITY OFFICE (START)</strong><span>CCTV Terminal • Charging Dock • Wall Switch</span></div>
+            </div>
+          </div>
+        `;
+      case 'controls':
+        return `
+          <div class="control-grid">
+            <div><code>WASD</code> / <code>Arrows</code></div><div>Move around the facility</div>
+            <div><code>Shift</code></div><div>Sprint (faster, louder footsteps)</div>
+            <div><code>C</code> / <code>Ctrl</code></div><div>Crouch (fit under low Storage ducts)</div>
+            <div><code>Mouse</code></div><div>Click canvas to lock look (or drag to turn)</div>
+            <div><code>E</code></div><div>Interact: Doors, Lights, Pickups, CCTV, Dock, Memos, Generator, Breaker, Exit</div>
+            <div><code>Q</code></div><div>Power OFF the Security Terminal (saves 280W) while looking at it</div>
+            <div><code>F</code></div><div>Toggle Flashlight — or IR Floodlight inside CCTV</div>
+            <div><code>A</code> / <code>D</code> <em>(CCTV)</em></div><div>Cycle cameras: Corridor, Storage, Generator, Lab</div>
+            <div><code>E</code> / <code>P</code> <em>(CCTV)</em></div><div>Exit the CCTV monitor</div>
+            <div><code>M</code></div><div>Mute / unmute all audio</div>
+            <div><code>P</code> / <code>Esc</code></div><div>Pause, Settings &amp; open this Field Guide</div>
+            <div><code>R</code> / <code>Enter</code></div><div>Quick Retry (End screen) / Next Night (Victory)</div>
+          </div>
+          <p class="guide-note"><strong>Gamepad:</strong> Left stick move • Right stick look • <code>A</code> Interact • <code>X</code> Flashlight • <code>B</code> Crouch • <code>LB/L3</code> Sprint. <strong>Touch:</strong> Drag left side to move, right side to look, tap on-screen buttons.</p>
+        `;
+      case 'power':
+        return `
+          <p><strong>HUD Bars (Top-Right):</strong></p>
+          <ul>
+            <li><strong>Generator Fuel:</strong> Runs all rooms &amp; terminals. Hits <code>0%</code> = total <strong>Blackout</strong>. Refuel <code>+30%</code> at the Generator Bay.</li>
+            <li><strong>Power Load (W):</strong> Active wattage vs capacity. Overloading auto-sheds lowest-priority devices first: <strong>Terminal (280W) / Charger (180W) → Room Lights (220W) → Closed Doors (60W)</strong>.</li>
+            <li><strong>Flashlight:</strong> Freezes entities on contact; flickers below 20%. Recharge via <strong>Batteries (+35%)</strong> or the <strong>Charging Dock (+18%/s)</strong> on the east wall of Security Office.</li>
+          </ul>
+          <p><strong>Grid Events:</strong> <strong>Brownout</strong> drops capacity to 60% (8s). <strong>Power Surge</strong> raises draw by 1.35× (8s). Turn off unused lights (<code>E</code>) &amp; the terminal (<code>Q</code>) to stay under budget.</p>
+          <p><strong>CCTV Tip:</strong> Press <code>E</code> on the powered Security Terminal to watch 4 cameras. Its <strong>IR Floodlight (<code>F</code>)</strong> freezes entities remotely!</p>
+          <p><strong>Menu Options:</strong> <strong>Start Shift</strong> begins Night 1 with tutorial hints. <strong>Continue</strong> resumes your saved night. <strong>Custom Shift</strong> lets you pick Night 1–4 and share a <strong>Seed</strong> so friends play the exact same layout.</p>
+        `;
+      case 'threats':
+        return `
+          <div class="threat-list">
+            <div class="threat-item">
+              <strong>Stalker</strong> <span class="badge">Night 1+</span>
+              <div>Hunts in darkness; red eyes turn pale blue when frozen. Hold your flashlight beam on it for <strong>~5.5s</strong> to force a retreat.</div>
+            </div>
+            <div class="threat-item">
+              <strong>Lurker</strong> <span class="badge">Night 2+</span>
+              <div>Ambushes fast from dark corners when you get close. Sweep unlit rooms with your flashlight before walking in; light forces retreat in <strong>3.0s</strong>.</div>
+            </div>
+            <div class="threat-item">
+              <strong>Mimic</strong> <span class="badge">Night 3+</span>
+              <div>Disguised as a crate. Moves <strong>only</strong> when out of your view <strong>and</strong> in darkness. Keep suspicious crates on screen as you back away.</div>
+            </div>
+            <div class="threat-item">
+              <strong>Light-eater</strong> <span class="badge">Night 4</span>
+              <div>Feeds on active room lights to drain fuel (<strong>2.4/s</strong>). Lure it away with your flashlight or lock it behind a closed door.</div>
+            </div>
+          </div>
+          <div class="control-grid compact">
+            <div><strong>Night 1</strong></div><div>2 Fuses • Lab Keycard • 1000W • Stalker</div>
+            <div><strong>Night 2</strong></div><div>3 Fuses • Lab Keycard • 950W • +Lurker</div>
+            <div><strong>Night 3</strong></div><div>3 Fuses • Lab + Gen Key • 900W • +Mimic</div>
+            <div><strong>Night 4</strong></div><div>4 Fuses • Lab + Gen Key • 850W • +Light-eater</div>
+          </div>
+        `;
+    }
   }
 
   showPause(): void {
@@ -220,6 +361,15 @@ export class MenuSystem {
       this.createButton('Resume', 'primary', () => {
         this.callbacks.onResume();
       }),
+      this.createButton(
+        'How to Play & Field Guide',
+        'secondary',
+        () => {
+          this.guideReturnScreen = 'pause';
+          this.showHowToPlay();
+        },
+        'Check controls, room map, power rules, or threats.',
+      ),
       this.createButton('Settings & Accessibility', 'secondary', () => {
         this.settingsReturnScreen = 'pause';
         this.showSettings();
@@ -313,38 +463,61 @@ export class MenuSystem {
         (val) => {
           this.updateSettings({ quality: val as QualityPreset });
         },
+        'LOW disables film grain and lowers resolution scale for smoother FPS.',
       ),
     );
 
     // Sensitivity
     form.appendChild(
-      this.createRangeRow('Mouse Sensitivity', 0.4, 2.5, 0.1, this.settings.sensitivity, (val) => {
-        this.updateSettings({ sensitivity: val });
-      }),
+      this.createRangeRow(
+        'Mouse Sensitivity',
+        0.4,
+        2.5,
+        0.1,
+        this.settings.sensitivity,
+        (val) => {
+          this.updateSettings({ sensitivity: val });
+        },
+        'Higher values turn the camera faster with smaller mouse movement.',
+      ),
     );
 
     // Volume
     form.appendChild(
-      this.createRangeRow('Master Volume (%)', 0, 100, 5, this.settings.volume, (val) => {
-        this.updateSettings({ volume: val });
-      }),
+      this.createRangeRow(
+        'Master Volume (%)',
+        0,
+        100,
+        5,
+        this.settings.volume,
+        (val) => {
+          this.updateSettings({ volume: val });
+        },
+        'Controls 3D footsteps, drones, switches & alerts. Press [M] to mute.',
+      ),
     );
 
     // Subtitles
     form.appendChild(
-      this.createCheckboxRow('Audio Subtitles', this.settings.subtitles, (checked) => {
-        this.updateSettings({ subtitles: checked });
-      }),
+      this.createCheckboxRow(
+        'Audio Subtitles',
+        this.settings.subtitles,
+        (checked) => {
+          this.updateSettings({ subtitles: checked });
+        },
+        'Shows text captions for footsteps, doors, freezes, outages & memos.',
+      ),
     );
 
     // Reduced Motion
     form.appendChild(
       this.createCheckboxRow(
-        'Reduced Motion (No Head Bob / Chromatic Aberration)',
+        'Reduced Motion',
         this.settings.reducedMotion,
         (checked) => {
           this.updateSettings({ reducedMotion: checked });
         },
+        'Turns off walking head-bob and chromatic aberration distortion.',
       ),
     );
 
@@ -356,6 +529,7 @@ export class MenuSystem {
         (checked) => {
           this.updateSettings({ flickerReduction: checked });
         },
+        'Prevents rapid low-battery flashlight strobing and harsh dimming.',
       ),
     );
 
@@ -392,11 +566,22 @@ export class MenuSystem {
     label: string,
     variant: 'primary' | 'secondary',
     onClick: () => void,
+    description?: string,
   ): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `menu-btn ${variant}`;
-    btn.textContent = label;
+    btn.className = `menu-btn ${variant}${description ? ' with-desc' : ''}`;
+    if (description) {
+      const title = document.createElement('span');
+      title.className = 'menu-btn-title';
+      title.textContent = label;
+      const desc = document.createElement('span');
+      desc.className = 'menu-btn-desc';
+      desc.textContent = description;
+      btn.append(title, desc);
+    } else {
+      btn.textContent = label;
+    }
     btn.addEventListener('click', onClick);
     return btn;
   }
@@ -406,7 +591,10 @@ export class MenuSystem {
     options: readonly string[],
     current: string,
     onChange: (value: string) => void,
-  ): HTMLLabelElement {
+    hint?: string,
+  ): HTMLDivElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'setting-group';
     const row = document.createElement('label');
     row.className = 'setting-row';
     const span = document.createElement('span');
@@ -423,7 +611,14 @@ export class MenuSystem {
       onChange(select.value);
     });
     row.append(span, select);
-    return row;
+    wrap.appendChild(row);
+    if (hint) {
+      const desc = document.createElement('div');
+      desc.className = 'setting-hint';
+      desc.textContent = hint;
+      wrap.appendChild(desc);
+    }
+    return wrap;
   }
 
   private createRangeRow(
@@ -433,7 +628,10 @@ export class MenuSystem {
     step: number,
     current: number,
     onChange: (value: number) => void,
-  ): HTMLLabelElement {
+    hint?: string,
+  ): HTMLDivElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'setting-group';
     const row = document.createElement('label');
     row.className = 'setting-row';
     const span = document.createElement('span');
@@ -450,14 +648,24 @@ export class MenuSystem {
       onChange(num);
     });
     row.append(span, input);
-    return row;
+    wrap.appendChild(row);
+    if (hint) {
+      const desc = document.createElement('div');
+      desc.className = 'setting-hint';
+      desc.textContent = hint;
+      wrap.appendChild(desc);
+    }
+    return wrap;
   }
 
   private createCheckboxRow(
     label: string,
     checked: boolean,
     onChange: (checked: boolean) => void,
-  ): HTMLLabelElement {
+    hint?: string,
+  ): HTMLDivElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'setting-group';
     const row = document.createElement('label');
     row.className = 'setting-row checkbox';
     const input = document.createElement('input');
@@ -469,7 +677,14 @@ export class MenuSystem {
     const span = document.createElement('span');
     span.textContent = label;
     row.append(input, span);
-    return row;
+    wrap.appendChild(row);
+    if (hint) {
+      const desc = document.createElement('div');
+      desc.className = 'setting-hint';
+      desc.textContent = hint;
+      wrap.appendChild(desc);
+    }
+    return wrap;
   }
 
   dispose(): void {
