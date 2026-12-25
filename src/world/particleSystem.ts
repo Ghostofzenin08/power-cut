@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { REFLECTION_SKIP_LAYER } from '../lighting/wetFloorReflector';
 import type { Vec3Like } from './collision';
 
 interface BurstParticle {
@@ -191,6 +192,7 @@ export class FacilityParticleSystem {
     burstPoints.frustumCulled = false;
 
     this.group.add(dustPoints, burstPoints);
+    dustPoints.layers.set(REFLECTION_SKIP_LAYER);
   }
 
   emitSparks(pos: Vec3Like, count = 18): void {
