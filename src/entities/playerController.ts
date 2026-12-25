@@ -214,6 +214,24 @@ export class PlayerController {
     return this.exhausted;
   }
 
+  /** Consumes stamina directly (e.g. holding breath inside a hiding locker). */
+  drainStamina(amount: number): void {
+    this.stamina = Math.max(0, this.stamina - Math.max(0, amount));
+    if (this.stamina === 0) {
+      this.exhausted = true;
+    }
+  }
+
+  /** Places the player feet cleanly at a given position (e.g. exiting a Maintenance Locker). */
+  setFeetPosition(pos: Vec3Like): void {
+    this.curr.x = pos.x;
+    this.curr.y = pos.y;
+    this.curr.z = pos.z;
+    this.prev.x = pos.x;
+    this.prev.y = pos.y;
+    this.prev.z = pos.z;
+  }
+
   getInterpolatedPose(alpha: number): PlayerPose {
     const interpEye = lerp(this.prevEyeHeight, this.eyeHeight, alpha);
     const interpBob = lerp(this.prevBobAmount, this.bobAmount, alpha);
