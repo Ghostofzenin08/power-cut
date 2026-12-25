@@ -31,7 +31,7 @@ export class MenuBackdropCamera {
 
     // Periodic moody corridor fluorescent flicker & distant Stalker cameo outside the glass
     const cycle = elapsedTime % 14.0;
-    let corridorDimFactor = 0.82;
+    let corridorDimFactor = 0.96;
     let stalkerCameo: StalkerSnapshot | null = null;
 
     if (cycle > 5.5 && cycle < 11.2) {
