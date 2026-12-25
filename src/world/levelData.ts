@@ -58,6 +58,8 @@ export interface DoorDef {
   height: number;
   thickness: number;
   isOpen: boolean;
+  /** Visual swing fraction [0..1]: 0=closed, ~0.32=silently cracked peek gap, 1=fully open */
+  openFraction?: number;
   /** Optional keycard ID required to unlock/open this door. */
   requiredKeycardId?: string;
   locked?: boolean;
@@ -801,23 +803,54 @@ export function createFacilityLevel(
 export function toggleDoor(
   level: LevelState,
   doorId: string,
-): { door: DoorDef | null; lockedReason?: string } {
+): { door: DoorDef | null; lockedReason?: string; unlockedNow?: boolean } {
   const door = level.doors.find((d) => d.id === doorId);
   if (!door) return { door: null };
 
+  let unlockedNow = false;
   if (door.locked && door.requiredKeycardId) {
     if (!level.objectives.hasKeycard(door.requiredKeycardId)) {
       return { door: null, lockedReason: door.requiredKeycardId };
     }
     door.locked = false;
+    unlockedNow = true;
   }
 
   door.isOpen = !door.isOpen;
+  door.openFraction = door.isOpen ? 1.0 : 0.0;
   door.collider.active = !door.isOpen;
+  door.collider.blocksLight = !door.isOpen;
   level.powerGrid.setConsumerRequested(door.id, !door.isOpen);
   level.navGrid.bakeFromColliders(level.colliders, 0.3);
   level.lightState.updateOccluders(level.colliders);
-  return { door };
+  return { door, unlockedNow };
+}
+
+/**
+ * Amnesia-style silent door peek: cracks a closed unlocked door open to 32% so the player
+ * can shine their flashlight through the gap while keeping the physical barrier sealed.
+ */
+export function peekDoor(
+  level: LevelState,
+  doorId: string,
+): { door: DoorDef | null; peeked: boolean; lockedReason?: string } {
+  const door = level.doors.find((d) => d.id === doorId);
+  if (!door || door.isOpen) return { door: door ?? null, peeked: false };
+
+  if (door.locked && door.requiredKeycardId) {
+    if (!level.objectives.hasKeycard(door.requiredKeycardId)) {
+      return { door: null, peeked: false, lockedReason: door.requiredKeycardId };
+    }
+    door.locked = false;
+  }
+
+  const currentlyPeeked = (door.openFraction ?? 0) > 0.1;
+  door.openFraction = currentlyPeeked ? 0.0 : 0.32;
+  // Physical barrier stays sealed while cracked, but light shines through the peek gap!
+  door.collider.active = true;
+  door.collider.blocksLight = currentlyPeeked;
+  level.lightState.updateOccluders(level.colliders);
+  return { door, peeked: !currentlyPeeked };
 }
 
 /**
