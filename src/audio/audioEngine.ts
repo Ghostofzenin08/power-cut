@@ -203,6 +203,17 @@ export class AudioEngine {
     this.playTone(320, 140, 0.06, 'triangle', 0.07, false);
   }
 
+  /** Subtle mechanical hardware tick on menu hover. */
+  playUiHover(): void {
+    this.playTone(1420, 880, 0.018, 'triangle', 0.024, false);
+  }
+
+  /** Tactile analog switchgear clack on menu confirmation. */
+  playUiConfirm(): void {
+    this.playTone(640, 260, 0.048, 'square', 0.055, false);
+    this.playTone(180, 85, 0.055, 'triangle', 0.075, false);
+  }
+
   playDoorClunk(isOpen: boolean): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
