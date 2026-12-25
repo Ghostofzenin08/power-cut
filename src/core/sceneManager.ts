@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FacilityEnvironmentIbl } from '../lighting/environmentIbl';
+import { REFLECTION_SKIP_LAYER } from '../lighting/wetFloorReflector';
 
 export interface RenderStats {
   drawCalls: number;
@@ -57,6 +58,8 @@ export class SceneManager {
     const aspect = container.clientWidth / Math.max(1, container.clientHeight);
     this.camera = new THREE.PerspectiveCamera(72, aspect, 0.06, 120);
     this.camera.rotation.order = 'YXZ';
+    // Main camera sees both layer 0 (world) and layer 1 (foreground gloved rig, tablet, dust)
+    this.camera.layers.enable(REFLECTION_SKIP_LAYER);
 
     window.addEventListener('resize', this.handleResize);
   }
