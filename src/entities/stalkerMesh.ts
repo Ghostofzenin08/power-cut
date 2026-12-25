@@ -2,17 +2,25 @@ import * as THREE from 'three';
 import type { StalkerSnapshot } from './stalker';
 
 /**
- * Procedural Three.js visual for the Stalker entity with articulated gait and a visible "frozen" tell.
+ * Sculpted nightmare-grade procedural Three.js rig for the Stalker entity:
+ * emaciated skeletal silhouette, curved spine vertebrae, exposed ribcage,
+ * 2-segment clawed arms, articulated stalk gait, unnatural twitching head-cock,
+ * and crystalline frost-blue emissive glow when frozen in light.
  */
 export class StalkerVisual {
   readonly group: THREE.Group;
   private readonly bodyGroup: THREE.Group;
-  private readonly leftLeg: THREE.Mesh;
-  private readonly rightLeg: THREE.Mesh;
-  private readonly leftArm: THREE.Mesh;
-  private readonly rightArm: THREE.Mesh;
+  private readonly headGroup: THREE.Group;
+  private readonly leftHip: THREE.Group;
+  private readonly rightHip: THREE.Group;
+  private readonly leftKnee: THREE.Group;
+  private readonly rightKnee: THREE.Group;
+  private readonly leftShoulder: THREE.Group;
+  private readonly rightShoulder: THREE.Group;
+  private readonly leftElbow: THREE.Group;
+  private readonly rightElbow: THREE.Group;
   private readonly eyeMat: THREE.MeshStandardMaterial;
-  private readonly ribMat: THREE.MeshStandardMaterial;
+  private readonly veinMat: THREE.MeshStandardMaterial;
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
 
@@ -23,86 +31,162 @@ export class StalkerVisual {
     this.bodyGroup = new THREE.Group();
     this.group.add(this.bodyGroup);
 
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: 0x16181f,
-      roughness: 0.72,
-      metalness: 0.25,
+    const fleshMat = new THREE.MeshStandardMaterial({
+      color: 0x101319,
+      roughness: 0.44,
+      metalness: 0.28,
     });
-    this.ribMat = new THREE.MeshStandardMaterial({
-      color: 0x262a36,
+    const boneMat = new THREE.MeshStandardMaterial({
+      color: 0x222834,
+      roughness: 0.55,
+      metalness: 0.35,
+    });
+    this.veinMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
       emissive: 0x000000,
       emissiveIntensity: 0,
-      roughness: 0.6,
+      roughness: 0.32,
+      metalness: 0.45,
     });
     this.eyeMat = new THREE.MeshStandardMaterial({
-      color: 0xff3b30,
-      emissive: 0xff2d20,
-      emissiveIntensity: 2.2,
+      color: 0xff453a,
+      emissive: 0xff1e14,
+      emissiveIntensity: 3.6,
     });
-    this.materials.push(bodyMat, this.ribMat, this.eyeMat);
+    this.materials.push(fleshMat, boneMat, this.veinMat, this.eyeMat);
 
-    // Legs (pivoted around hip height)
-    const legGeo = new THREE.BoxGeometry(0.16, 0.9, 0.16);
-    legGeo.translate(0, -0.45, 0);
-    this.geometries.push(legGeo);
-    this.leftLeg = new THREE.Mesh(legGeo, bodyMat);
-    this.leftLeg.position.set(-0.14, 0.9, 0);
-    this.leftLeg.castShadow = true;
-    this.rightLeg = new THREE.Mesh(legGeo, bodyMat);
-    this.rightLeg.position.set(0.14, 0.9, 0);
-    this.rightLeg.castShadow = true;
+    // Pelvis & emaciated curved torso
+    const pelvisGeo = new THREE.CapsuleGeometry(0.14, 0.14, 6, 10);
+    pelvisGeo.rotateZ(Math.PI / 2);
+    const spineGeo = new THREE.CapsuleGeometry(0.095, 0.72, 8, 12);
+    const chestGeo = new THREE.SphereGeometry(0.24, 12, 10);
+    chestGeo.scale(1.0, 1.15, 0.68);
+    const ribGeo = new THREE.TorusGeometry(0.19, 0.022, 6, 14, Math.PI * 1.45);
+    const vertebraGeo = new THREE.ConeGeometry(0.045, 0.13, 6);
+    this.geometries.push(pelvisGeo, spineGeo, chestGeo, ribGeo, vertebraGeo);
 
-    // Gaunt elongated torso + ribcage accents
-    const torsoGeo = new THREE.BoxGeometry(0.46, 0.85, 0.26);
-    this.geometries.push(torsoGeo);
-    const torso = new THREE.Mesh(torsoGeo, bodyMat);
-    torso.position.set(0, 1.32, 0);
-    torso.castShadow = true;
+    const pelvis = new THREE.Mesh(pelvisGeo, fleshMat);
+    pelvis.position.set(0, 0.96, 0);
+    const spine = new THREE.Mesh(spineGeo, fleshMat);
+    spine.position.set(0, 1.32, 0.04);
+    spine.rotation.x = 0.18;
+    spine.castShadow = true;
 
-    const ribGeo = new THREE.BoxGeometry(0.5, 0.08, 0.28);
-    this.geometries.push(ribGeo);
-    for (let i = 0; i < 3; i++) {
-      const rib = new THREE.Mesh(ribGeo, this.ribMat);
-      rib.position.set(0, 1.16 + i * 0.16, 0);
+    const chest = new THREE.Mesh(chestGeo, fleshMat);
+    chest.position.set(0, 1.56, -0.02);
+    chest.castShadow = true;
+    this.bodyGroup.add(pelvis, spine, chest);
+
+    // Exposed glowing/frost-reactive ribcage & jagged dorsal spine ridge
+    for (let i = 0; i < 4; i++) {
+      const rib = new THREE.Mesh(ribGeo, this.veinMat);
+      rib.position.set(0, 1.24 + i * 0.11, -0.02);
+      rib.rotation.x = Math.PI / 2 + 0.15;
+      rib.rotation.z = -Math.PI * 0.22;
+      rib.scale.setScalar(0.82 + i * 0.08);
       this.bodyGroup.add(rib);
+
+      const spike = new THREE.Mesh(vertebraGeo, boneMat);
+      spike.position.set(0, 1.18 + i * 0.14, 0.14 + i * 0.01);
+      spike.rotation.x = Math.PI * 0.44;
+      this.bodyGroup.add(spike);
     }
 
-    // Long arms (pivoted at shoulders)
-    const armGeo = new THREE.BoxGeometry(0.12, 0.95, 0.12);
-    armGeo.translate(0, -0.45, 0);
-    this.geometries.push(armGeo);
-    this.leftArm = new THREE.Mesh(armGeo, bodyMat);
-    this.leftArm.position.set(-0.31, 1.66, 0);
-    this.leftArm.castShadow = true;
-    this.rightArm = new THREE.Mesh(armGeo, bodyMat);
-    this.rightArm.position.set(0.31, 1.66, 0);
-    this.rightArm.castShadow = true;
+    // 2-segment articulated legs (thigh + shin)
+    const thighGeo = new THREE.CapsuleGeometry(0.068, 0.44, 6, 10);
+    thighGeo.translate(0, -0.24, 0);
+    const shinGeo = new THREE.CapsuleGeometry(0.05, 0.46, 6, 10);
+    shinGeo.translate(0, -0.25, 0);
+    this.geometries.push(thighGeo, shinGeo);
 
-    // Hunched head
-    const headGeo = new THREE.BoxGeometry(0.28, 0.34, 0.28);
-    this.geometries.push(headGeo);
-    const head = new THREE.Mesh(headGeo, bodyMat);
-    head.position.set(0, 1.88, -0.08);
-    head.castShadow = true;
+    const buildLeg = (side: number): { hip: THREE.Group; knee: THREE.Group } => {
+      const hip = new THREE.Group();
+      hip.position.set(side * 0.15, 0.96, 0);
+      const thigh = new THREE.Mesh(thighGeo, fleshMat);
+      thigh.castShadow = true;
+      const knee = new THREE.Group();
+      knee.position.set(0, -0.46, 0);
+      const shin = new THREE.Mesh(shinGeo, fleshMat);
+      shin.castShadow = true;
+      knee.add(shin);
+      hip.add(thigh, knee);
+      this.bodyGroup.add(hip);
+      return { hip, knee };
+    };
+    const lLeg = buildLeg(-1);
+    const rLeg = buildLeg(1);
+    this.leftHip = lLeg.hip;
+    this.leftKnee = lLeg.knee;
+    this.rightHip = rLeg.hip;
+    this.rightKnee = rLeg.knee;
 
-    // Glowing eyes
-    const eyeGeo = new THREE.BoxGeometry(0.05, 0.03, 0.04);
-    this.geometries.push(eyeGeo);
+    // 2-segment elongated arms ending in splayed razor claws
+    const upperArmGeo = new THREE.CapsuleGeometry(0.052, 0.44, 6, 10);
+    upperArmGeo.translate(0, -0.24, 0);
+    const foreArmGeo = new THREE.CapsuleGeometry(0.04, 0.5, 6, 10);
+    foreArmGeo.translate(0, -0.26, 0);
+    const clawGeo = new THREE.ConeGeometry(0.015, 0.24, 5);
+    clawGeo.rotateX(Math.PI);
+    clawGeo.translate(0, -0.12, 0);
+    this.geometries.push(upperArmGeo, foreArmGeo, clawGeo);
+
+    const buildArm = (side: number): { shoulder: THREE.Group; elbow: THREE.Group } => {
+      const shoulder = new THREE.Group();
+      shoulder.position.set(side * 0.27, 1.66, -0.02);
+      const upper = new THREE.Mesh(upperArmGeo, fleshMat);
+      upper.castShadow = true;
+      const elbow = new THREE.Group();
+      elbow.position.set(0, -0.46, 0);
+      const fore = new THREE.Mesh(foreArmGeo, fleshMat);
+      fore.castShadow = true;
+      elbow.add(fore);
+
+      for (let c = -1; c <= 1; c++) {
+        const claw = new THREE.Mesh(clawGeo, boneMat);
+        claw.position.set(c * 0.028, -0.5, -0.02);
+        claw.rotation.z = c * 0.16;
+        claw.rotation.x = -0.22;
+        elbow.add(claw);
+      }
+      shoulder.add(upper, elbow);
+      this.bodyGroup.add(shoulder);
+      return { shoulder, elbow };
+    };
+    const lArm = buildArm(-1);
+    const rArm = buildArm(1);
+    this.leftShoulder = lArm.shoulder;
+    this.leftElbow = lArm.elbow;
+    this.rightShoulder = rArm.shoulder;
+    this.rightElbow = rArm.elbow;
+
+    // Hunched neck + sculpted cranium + recessed glowing HDR eyes + jaw ridge
+    this.headGroup = new THREE.Group();
+    this.headGroup.position.set(0, 1.78, -0.09);
+
+    const neckGeo = new THREE.CylinderGeometry(0.065, 0.09, 0.18, 8);
+    const skullGeo = new THREE.SphereGeometry(0.155, 14, 12);
+    skullGeo.scale(0.86, 1.24, 1.08);
+    const jawGeo = new THREE.CapsuleGeometry(0.068, 0.12, 6, 8);
+    const eyeGeo = new THREE.SphereGeometry(0.024, 8, 8);
+    eyeGeo.scale(1.3, 0.65, 0.8);
+    this.geometries.push(neckGeo, skullGeo, jawGeo, eyeGeo);
+
+    const neck = new THREE.Mesh(neckGeo, fleshMat);
+    neck.rotation.x = 0.35;
+    const skull = new THREE.Mesh(skullGeo, boneMat);
+    skull.position.set(0, 0.16, -0.04);
+    skull.castShadow = true;
+    const jaw = new THREE.Mesh(jawGeo, fleshMat);
+    jaw.position.set(0, 0.02, -0.09);
+    jaw.rotation.x = -0.18;
+
     const leftEye = new THREE.Mesh(eyeGeo, this.eyeMat);
-    leftEye.position.set(-0.07, 1.9, -0.22);
+    leftEye.position.set(-0.056, 0.17, -0.185);
     const rightEye = new THREE.Mesh(eyeGeo, this.eyeMat);
-    rightEye.position.set(0.07, 1.9, -0.22);
+    rightEye.position.set(0.056, 0.17, -0.185);
 
-    this.bodyGroup.add(
-      this.leftLeg,
-      this.rightLeg,
-      torso,
-      this.leftArm,
-      this.rightArm,
-      head,
-      leftEye,
-      rightEye,
-    );
+    this.headGroup.add(neck, skull, jaw, leftEye, rightEye);
+    this.bodyGroup.add(this.headGroup);
   }
 
   sync(snapshot: StalkerSnapshot, elapsedTime: number): void {
@@ -110,40 +194,57 @@ export class StalkerVisual {
     this.group.rotation.y = snapshot.yaw;
 
     if (snapshot.state === 'frozen') {
-      const jitterX = Math.sin(snapshot.frozenStutterPhase) * 0.022;
-      const jitterZ = Math.cos(snapshot.frozenStutterPhase * 1.3) * 0.022;
+      const jitterX = Math.sin(snapshot.frozenStutterPhase) * 0.024;
+      const jitterZ = Math.cos(snapshot.frozenStutterPhase * 1.37) * 0.024;
       this.bodyGroup.position.set(jitterX, 0, jitterZ);
-      this.bodyGroup.rotation.x = -0.08;
+      this.bodyGroup.rotation.x = -0.06;
+      this.headGroup.rotation.z = Math.sin(snapshot.frozenStutterPhase * 0.4) * 0.22;
       this.eyeMat.color.setHex(0x93c5fd);
       this.eyeMat.emissive.setHex(0x60a5fa);
-      this.eyeMat.emissiveIntensity = 0.65 + Math.sin(snapshot.frozenStutterPhase * 0.5) * 0.3;
-      this.ribMat.emissive.setHex(0x1d4ed8);
-      this.ribMat.emissiveIntensity = 0.22;
+      this.eyeMat.emissiveIntensity = 1.6 + Math.sin(snapshot.frozenStutterPhase * 0.6) * 0.85;
+      this.veinMat.emissive.setHex(0x38bdf8);
+      this.veinMat.emissiveIntensity = 1.25;
     } else if (snapshot.state === 'hunt' || snapshot.state === 'retreat') {
-      const stride = Math.sin(elapsedTime * 8.5);
-      this.bodyGroup.position.set(0, Math.abs(stride) * 0.04, 0);
-      this.bodyGroup.rotation.x = 0.14;
-      this.leftLeg.rotation.x = stride * 0.45;
-      this.rightLeg.rotation.x = -stride * 0.45;
-      this.leftArm.rotation.x = -0.3 - stride * 0.35;
-      this.rightArm.rotation.x = -0.3 + stride * 0.35;
-      this.eyeMat.color.setHex(0xff3b30);
-      this.eyeMat.emissive.setHex(0xff2d20);
-      this.eyeMat.emissiveIntensity = 2.4;
-      this.ribMat.emissive.setHex(0x000000);
-      this.ribMat.emissiveIntensity = 0;
+      const stride = Math.sin(elapsedTime * 8.6);
+      this.bodyGroup.position.set(0, Math.abs(stride) * 0.045, 0);
+      this.bodyGroup.rotation.x = 0.16;
+
+      this.leftHip.rotation.x = stride * 0.48;
+      this.rightHip.rotation.x = -stride * 0.48;
+      this.leftKnee.rotation.x = Math.max(0, -stride) * 0.55;
+      this.rightKnee.rotation.x = Math.max(0, stride) * 0.55;
+
+      this.leftShoulder.rotation.x = -0.35 - stride * 0.4;
+      this.rightShoulder.rotation.x = -0.35 + stride * 0.4;
+      this.leftElbow.rotation.x = -0.45;
+      this.rightElbow.rotation.x = -0.45;
+
+      // Eerie predatory head tilt
+      this.headGroup.rotation.z = Math.sin(elapsedTime * 2.4) * 0.24;
+      this.headGroup.rotation.x = -0.15;
+
+      this.eyeMat.color.setHex(0xff453a);
+      this.eyeMat.emissive.setHex(0xff1e14);
+      this.eyeMat.emissiveIntensity = 3.8;
+      this.veinMat.emissive.setHex(0x450a0a);
+      this.veinMat.emissiveIntensity = 0.25;
     } else {
-      this.bodyGroup.position.set(0, 0, 0);
-      this.bodyGroup.rotation.x = 0;
-      this.leftLeg.rotation.x = 0;
-      this.rightLeg.rotation.x = 0;
-      this.leftArm.rotation.x = -0.2;
-      this.rightArm.rotation.x = -0.2;
+      this.bodyGroup.position.set(0, Math.sin(elapsedTime * 1.8) * 0.015, 0);
+      this.bodyGroup.rotation.x = 0.05;
+      this.leftHip.rotation.x = 0;
+      this.rightHip.rotation.x = 0;
+      this.leftKnee.rotation.x = 0;
+      this.rightKnee.rotation.x = 0;
+      this.leftShoulder.rotation.x = -0.18;
+      this.rightShoulder.rotation.x = -0.18;
+      this.leftElbow.rotation.x = -0.25;
+      this.rightElbow.rotation.x = -0.25;
+      this.headGroup.rotation.z = Math.sin(elapsedTime * 1.2) * 0.1;
       this.eyeMat.color.setHex(0xfbbf24);
       this.eyeMat.emissive.setHex(0xf59e0b);
-      this.eyeMat.emissiveIntensity = 1.1;
-      this.ribMat.emissive.setHex(0x000000);
-      this.ribMat.emissiveIntensity = 0;
+      this.eyeMat.emissiveIntensity = 1.6;
+      this.veinMat.emissive.setHex(0x000000);
+      this.veinMat.emissiveIntensity = 0;
     }
   }
 
