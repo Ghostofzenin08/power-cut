@@ -27,6 +27,8 @@ export interface LurkerSnapshot {
   isLit: boolean;
   stutterPhase: number;
   caughtPlayer: boolean;
+  /** 1.0 when clinging inverted to ceiling pipes in ambush, smoothly drops to 0.0 on lunge! */
+  ceilingFraction?: number;
 }
 
 export interface LurkerUpdateExtras {
@@ -58,6 +60,7 @@ export class Lurker {
   private retreatTimer = 0;
   private repathTimer = 0;
   private stutterPhase = 0;
+  private ceilingFraction = 1.0;
   private waypoints: Vec3Like[] = [];
   private caughtPlayer = false;
 
@@ -86,6 +89,7 @@ export class Lurker {
     this.retreatTimer = 0;
     this.repathTimer = 0;
     this.stutterPhase = 0;
+    this.ceilingFraction = 1.0;
     this.waypoints = [];
     this.caughtPlayer = false;
   }
@@ -143,12 +147,17 @@ export class Lurker {
     }
 
     if (this.state === 'ambush') {
+      // Clings inverted to dark overhead conduits until player enters ambush zone
+      this.ceilingFraction = Math.min(1, this.ceilingFraction + dt * 2.5);
       if ((!playerHidden && distToPlayer <= this.ambushRadius) || noiseTarget) {
         this.state = 'hunt';
         this.repathTimer = 0;
       }
       return;
     }
+
+    // Drop rapidly from ceiling pipes onto floor when springing ambush!
+    this.ceilingFraction = Math.max(0, this.ceilingFraction - dt * 5.2);
 
     // Hunt lunge
     if (playerHidden) {
@@ -208,6 +217,7 @@ export class Lurker {
       isLit: this.isLit,
       stutterPhase: this.stutterPhase,
       caughtPlayer: this.caughtPlayer,
+      ceilingFraction: this.ceilingFraction,
     };
   }
 }
