@@ -132,8 +132,10 @@ export class LurkerVisual {
   }
 
   sync(snap: LurkerSnapshot, elapsed: number): void {
-    this.group.position.set(snap.x, snap.y, snap.z);
+    const ceilFrac = snap.ceilingFraction ?? 0;
+    this.group.position.set(snap.x, snap.y + ceilFrac * 3.12, snap.z);
     this.group.rotation.y = snap.yaw;
+    this.body.rotation.z = Math.PI * ceilFrac;
 
     if (snap.state === 'frozen') {
       this.body.position.set(Math.sin(snap.stutterPhase) * 0.026, 0, 0);
@@ -157,11 +159,11 @@ export class LurkerVisual {
       this.shellMat.emissive.setHex(0x000000);
       this.shellMat.emissiveIntensity = 0;
     } else {
-      this.body.position.set(0, -0.12 + Math.sin(elapsed * 2.2) * 0.015, 0);
+      this.body.position.set(0, -0.06 + Math.sin(elapsed * 2.2) * 0.015, 0);
       for (const pivot of this.legPivots) pivot.rotation.x = 0;
       this.eyeMat.color.setHex(0xd8b4fe);
       this.eyeMat.emissive.setHex(0xa855f7);
-      this.eyeMat.emissiveIntensity = 1.6;
+      this.eyeMat.emissiveIntensity = 1.8;
       this.shellMat.emissive.setHex(0x000000);
       this.shellMat.emissiveIntensity = 0;
     }
