@@ -70,7 +70,7 @@ export class DebugOverlay {
     const stalkerDistStr = stalkerDist !== undefined ? `${stalkerDist.toFixed(1)}m` : 'n/a';
     const tensionStr = tension !== undefined ? `${(tension * 100).toFixed(0)}%` : '0%';
     this.root.textContent = [
-      `POWER CUT [v2.0] (F3 debug | F4 light | F6 event | F7 PostFX | M mute)`,
+      `POWER CUT [v3.0] (F3 debug | F4 light | F6 event | F7 PostFX | M mute)`,
       `FPS: ${fps.toFixed(0)} (${frameMs.toFixed(1)} ms) | Ticks: ${simTicks}`,
       `Draw Calls: ${renderStats.drawCalls} | Tris: ${renderStats.triangles}`,
       `Lights: ${renderStats.lightCount} (Shadow: ${renderStats.shadowLightCount}) | LightDebug: ${lightDebugOn ? 'ON' : 'OFF'} | PostFX: ${postFxOn ? 'ON' : 'OFF'}`,
