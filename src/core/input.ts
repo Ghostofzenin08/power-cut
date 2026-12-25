@@ -10,6 +10,11 @@ export interface InputSnapshot {
   interactPressed: boolean;
   altInteractPressed: boolean;
   flashlightPressed: boolean;
+  flarePressed?: boolean;
+  strobePressed?: boolean;
+  cctvPrevPressed?: boolean;
+  cctvNextPressed?: boolean;
+  cameraSelectIndex?: number | null;
   restartPressed: boolean;
   nextNightPressed: boolean;
   pausePressed: boolean;
@@ -51,7 +56,8 @@ export function computeDigitalMoveAxes(keys: KeyState): { x: number; y: number }
 }
 
 /**
- * Unified input manager for Keyboard/Mouse (Pointer Lock), Gamepad, and basic Touch.
+ * Unified input manager for Keyboard/Mouse (Pointer Lock + Drag Look), Gamepad, and Touch,
+ * with latched one-shot tap queuing so quick key taps are never dropped between frames.
  */
 export class InputManager {
   private readonly targetElement: HTMLElement;
@@ -69,6 +75,11 @@ export class InputManager {
   private interactQueued = false;
   private altInteractQueued = false;
   private flashlightQueued = false;
+  private flareQueued = false;
+  private strobeQueued = false;
+  private cctvPrevQueued = false;
+  private cctvNextQueued = false;
+  private cameraSelectQueued: number | null = null;
   private restartQueued = false;
   private nextNightQueued = false;
   private pauseQueued = false;
@@ -93,6 +104,8 @@ export class InputManager {
   // Gamepad edge-trigger state
   private prevGamepadInteract = false;
   private prevGamepadFlashlight = false;
+  private prevGamepadFlare = false;
+  private prevGamepadStrobe = false;
 
   private readonly onPointerLockChangeCallbacks = new Set<(locked: boolean) => void>();
 
@@ -123,7 +136,7 @@ export class InputManager {
   }
 
   /**
-   * Samples current input state and consumes accumulated look deltas and one-shot presses.
+   * Samples current input state and consumes accumulated look deltas and latched one-shot presses.
    */
   consumeSnapshot(frameDt = 1 / 60): InputSnapshot {
     const digital = computeDigitalMoveAxes(this.keys);
@@ -137,13 +150,11 @@ export class InputManager {
     this.lookDeltaX = 0;
     this.lookDeltaY = 0;
 
-    // Combine touch movement
     if (this.moveTouchId !== null) {
       moveX = Math.max(-1, Math.min(1, moveX + this.touchMove.x));
       moveY = Math.max(-1, Math.min(1, moveY + this.touchMove.y));
     }
 
-    // Poll Gamepad
     let gamepadConnected = false;
     const gamepads = navigator.getGamepads();
     for (const gp of gamepads) {
@@ -159,24 +170,26 @@ export class InputManager {
 
       const rx = applyDeadzone(gp.axes[2] ?? 0);
       const ry = applyDeadzone(gp.axes[3] ?? 0);
-      const gamepadLookSpeed = 900; // equivalent px/sec
+      const gamepadLookSpeed = 900;
       lookX += rx * gamepadLookSpeed * frameDt;
       lookY += ry * gamepadLookSpeed * frameDt;
 
-      // Standard mapping: A(0)=Interact, X(2)=Flashlight, B(1)=Crouch, L3/LB(4)=Sprint
       const gpInteract = gp.buttons[0]?.pressed ?? false;
       const gpCrouch = gp.buttons[1]?.pressed ?? false;
       const gpFlashlight = gp.buttons[2]?.pressed ?? false;
+      const gpFlare = gp.buttons[3]?.pressed ?? false;
       const gpSprint = (gp.buttons[4]?.pressed ?? false) || (gp.buttons[10]?.pressed ?? false);
+      const gpStrobe = gp.buttons[5]?.pressed ?? false;
 
-      if (gpInteract && !this.prevGamepadInteract) {
-        this.interactQueued = true;
-      }
-      if (gpFlashlight && !this.prevGamepadFlashlight) {
-        this.flashlightQueued = true;
-      }
+      if (gpInteract && !this.prevGamepadInteract) this.interactQueued = true;
+      if (gpFlashlight && !this.prevGamepadFlashlight) this.flashlightQueued = true;
+      if (gpFlare && !this.prevGamepadFlare) this.flareQueued = true;
+      if (gpStrobe && !this.prevGamepadStrobe) this.strobeQueued = true;
+
       this.prevGamepadInteract = gpInteract;
       this.prevGamepadFlashlight = gpFlashlight;
+      this.prevGamepadFlare = gpFlare;
+      this.prevGamepadStrobe = gpStrobe;
 
       sprint = sprint || gpSprint;
       crouch = crouch || gpCrouch;
@@ -193,6 +206,11 @@ export class InputManager {
       interactPressed: this.interactQueued,
       altInteractPressed: this.altInteractQueued,
       flashlightPressed: this.flashlightQueued,
+      flarePressed: this.flareQueued,
+      strobePressed: this.strobeQueued,
+      cctvPrevPressed: this.cctvPrevQueued,
+      cctvNextPressed: this.cctvNextQueued,
+      cameraSelectIndex: this.cameraSelectQueued,
       restartPressed: this.restartQueued,
       nextNightPressed: this.nextNightQueued,
       pausePressed: this.pauseQueued,
@@ -209,6 +227,11 @@ export class InputManager {
     this.interactQueued = false;
     this.altInteractQueued = false;
     this.flashlightQueued = false;
+    this.flareQueued = false;
+    this.strobeQueued = false;
+    this.cctvPrevQueued = false;
+    this.cctvNextQueued = false;
+    this.cameraSelectQueued = null;
     this.restartQueued = false;
     this.nextNightQueued = false;
     this.pauseQueued = false;
@@ -225,6 +248,7 @@ export class InputManager {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     this.targetElement.removeEventListener('mousedown', this.handleMouseDown);
+    this.targetElement.removeEventListener('contextmenu', this.handleContextMenu);
     window.removeEventListener('mouseup', this.handleMouseUp);
     window.removeEventListener('mousemove', this.handleMouseMove);
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
@@ -240,6 +264,7 @@ export class InputManager {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     this.targetElement.addEventListener('mousedown', this.handleMouseDown);
+    this.targetElement.addEventListener('contextmenu', this.handleContextMenu);
     window.addEventListener('mouseup', this.handleMouseUp);
     window.addEventListener('mousemove', this.handleMouseMove);
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
@@ -270,7 +295,12 @@ export class InputManager {
     };
 
     overlay.appendChild(
-      makeBtn('Flashlight', () => {
+      makeBtn('Flare', () => {
+        this.flareQueued = true;
+      }),
+    );
+    overlay.appendChild(
+      makeBtn('Light', () => {
         this.flashlightQueued = true;
       }),
     );
@@ -283,6 +313,10 @@ export class InputManager {
     document.body.appendChild(overlay);
     this.touchOverlayEl = overlay;
   }
+
+  private readonly handleContextMenu = (e: MouseEvent): void => {
+    e.preventDefault();
+  };
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
     switch (e.code) {
@@ -297,10 +331,24 @@ export class InputManager {
       case 'KeyA':
       case 'ArrowLeft':
         this.keys.left = true;
+        if (!e.repeat) this.cctvPrevQueued = true;
         break;
       case 'KeyD':
       case 'ArrowRight':
         this.keys.right = true;
+        if (!e.repeat) this.cctvNextQueued = true;
+        break;
+      case 'Digit1':
+        if (!e.repeat) this.cameraSelectQueued = 0;
+        break;
+      case 'Digit2':
+        if (!e.repeat) this.cameraSelectQueued = 1;
+        break;
+      case 'Digit3':
+        if (!e.repeat) this.cameraSelectQueued = 2;
+        break;
+      case 'Digit4':
+        if (!e.repeat) this.cameraSelectQueued = 3;
         break;
       case 'ShiftLeft':
       case 'ShiftRight':
@@ -318,6 +366,12 @@ export class InputManager {
         break;
       case 'KeyF':
         if (!e.repeat) this.flashlightQueued = true;
+        break;
+      case 'KeyG':
+        if (!e.repeat) this.flareQueued = true;
+        break;
+      case 'KeyV':
+        if (!e.repeat) this.strobeQueued = true;
         break;
       case 'KeyR':
         if (!e.repeat) this.restartQueued = true;
@@ -385,6 +439,10 @@ export class InputManager {
   };
 
   private readonly handleMouseDown = (e: MouseEvent): void => {
+    if (e.button === 2) {
+      this.strobeQueued = true;
+      return;
+    }
     if (!this.pointerLocked && e.button === 0) {
       this.isDraggingLook = true;
       this.dragLast = { x: e.clientX, y: e.clientY };
