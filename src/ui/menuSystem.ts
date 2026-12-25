@@ -1,3 +1,4 @@
+import { downloadIncidentReportCard, type IncidentReportData } from './incidentCardExport';
 import type { GameSettings, QualityPreset } from './settings';
 
 export type MenuScreen =
@@ -372,7 +373,9 @@ export class MenuSystem {
             <div><code>Shift</code></div><div>Sprint (drains stamina, loud footsteps) / Hold breath in locker</div>
             <div><code>C</code> / <code>Ctrl</code></div><div>Crouch (silent movement &amp; fit under Storage duct)</div>
             <div><code>Mouse</code></div><div>Click canvas to lock look (or drag to turn)</div>
-            <div><code>E</code></div><div>Interact: Doors, Switches, Lockers, Pickups, CCTV, Dock, Memos, Breaker, Exit</div>
+            <div><code>E</code></div><div>Tap: Open/Close, Pickups, Switches, Lockers, CCTV • <strong>Hold [E]</strong>: Slow silent door peek / Refuel / Install Fuse</div>
+            <div><code>Tab</code></div><div>Raise 3D Wrist Blueprint Tablet (live room power &amp; motion blips)</div>
+            <div><code>U</code></div><div>Hold UV Inspect mode (reveals hidden fluorescent survivor warnings on walls!)</div>
             <div><code>Q</code></div><div>Power OFF the Security Terminal (saves 280W) while looking at it</div>
             <div><code>F</code></div><div>Toggle Flashlight — or IR Floodlight inside CCTV</div>
             <div><code>Right-Click</code> / <code>V</code></div><div>Overclocked Strobe Burst (-15% battery, forces instant Stalker/Lurker retreat!)</div>
@@ -459,7 +462,10 @@ export class MenuSystem {
     this.backdrop.appendChild(card);
   }
 
-  showDeath(killer: 'stalker' | 'lurker' | 'mimic' | 'blackout'): void {
+  showDeath(
+    killer: 'stalker' | 'lurker' | 'mimic' | 'blackout',
+    report?: IncidentReportData,
+  ): void {
     this.currentScreen = 'death';
     this.tutorialBanner.style.display = 'none';
     this.backdrop.classList.remove('main-live-3d');
@@ -482,6 +488,20 @@ export class MenuSystem {
       this.createButton('Retry Night [R]', 'primary', () => {
         this.callbacks.onRestartNight();
       }),
+    );
+    if (report) {
+      card.append(
+        this.createButton(
+          'Download Incident Report Card (PNG)',
+          'secondary',
+          () => {
+            downloadIncidentReportCard(report);
+          },
+          'Save a stylized shift dossier image with seed & telemetry.',
+        ),
+      );
+    }
+    card.append(
       this.createButton('Main Menu', 'secondary', () => {
         this.callbacks.onQuitToMain();
       }),
@@ -489,7 +509,12 @@ export class MenuSystem {
     this.backdrop.appendChild(card);
   }
 
-  showVictory(nightNumber: number, isFinalNight: boolean, evalSummary?: string): void {
+  showVictory(
+    nightNumber: number,
+    isFinalNight: boolean,
+    evalSummary?: string,
+    report?: IncidentReportData,
+  ): void {
     this.currentScreen = 'victory';
     this.tutorialBanner.style.display = 'none';
     this.backdrop.classList.remove('main-live-3d');
@@ -509,6 +534,18 @@ export class MenuSystem {
         this.createButton(`Proceed to Night ${nightNumber + 1} [Enter]`, 'primary', () => {
           this.callbacks.onNextNight();
         }),
+      );
+    }
+    if (report) {
+      card.append(
+        this.createButton(
+          'Download Incident Report Card (PNG)',
+          'secondary',
+          () => {
+            downloadIncidentReportCard(report);
+          },
+          'Save a stylized rank card with your shareable facility seed.',
+        ),
       );
     }
     card.append(
@@ -602,6 +639,17 @@ export class MenuSystem {
           this.updateSettings({ flickerReduction: checked });
         },
         'Replaces rapid strobing & harsh flashes with smooth dimming.',
+      ),
+    );
+
+    form.appendChild(
+      this.createCheckboxRow(
+        'Zero-HUD Immersion Mode (Hardcore)',
+        Boolean(this.settings.immersiveHud),
+        (checked) => {
+          this.updateSettings({ immersiveHud: checked });
+        },
+        'Hides screen-space HUD bars — survive using your flashlight LED ring, 3D desk CRT & [Tab] Wrist Tablet!',
       ),
     );
 
