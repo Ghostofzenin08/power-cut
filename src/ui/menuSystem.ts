@@ -24,22 +24,26 @@ export interface MenuCallbacks {
   onQuitToMain: () => void;
   onSettingsChange: (next: GameSettings) => void;
   onCloseMemo?: () => void;
+  onUiHover?: () => void;
+  onUiConfirm?: () => void;
 }
 
 const DEATH_HINTS: Record<string, string> = {
   stalker:
-    'Hint: The Stalker hunts in darkness and investigates loud sprint/door noises. Hold light on it (~5.5s), use [RMB] Strobe Burst, or drop a [G] Flare to force a retreat.',
+    'The Stalker hunts in darkness and investigates loud sprint or door noises. Hold direct light (~5.5s), discharge a Strobe Burst [RMB], or drop a Chemical Flare [G] to force retreat.',
   lurker:
-    'Hint: Lurkers ambush from dark corners and react to loud footsteps. Sweep dark rooms with light before stepping in, or crouch [C] silently past.',
+    'Lurkers cling inverted to dark overhead pipes before dropping down. Sweep ceilings and unlit corners before stepping in, or crouch silently past.',
   mimic:
-    'Hint: Mimics disguise themselves as SUPPLY-04 crates and move only when unobserved AND unlit. Keep suspicious crates in sight while backing out.',
+    'Mimics disguise themselves as SUPPLY-04 crates and move only when unlit and outside your field of view. Keep suspect crates in sight as you back away.',
   blackout:
-    'Hint: Refuel the Emergency Generator in the Generator Bay, shed unused lights, and save Emergency Flares [G] for blackout crossings.',
+    'Refuel the Emergency Generator in the Generator Bay, shed unused room lights, and reserve Emergency Flares [G] for blackout crossings.',
 };
 
 /**
- * Manages the Live-3D-Backdrop Main Menu, Pause, Settings, Field Guide, Incident Dossier Modal,
- * Custom Shift, Death/Retry (with entity counterplay hints), Victory, and Tutorial Banner.
+ * Frameless studio-grade survival horror menu & dossier system:
+ * - Full-bleed live 3D Main Menu with stark typographic list & dynamic bottom caption
+ * - Frameless Pause screen, dramatic Death screen, stamped-seal Victory screen
+ * - Archival microfiche Incident Dossier modal & custom hardware Settings controls
  */
 export class MenuSystem {
   private readonly backdrop: HTMLDivElement;
@@ -89,14 +93,14 @@ export class MenuSystem {
       this.tutorialBanner.style.display = 'none';
     } else {
       this.tutorialBanner.textContent = text;
-      this.tutorialBanner.style.display = 'block';
+      this.tutorialBanner.style.display = 'flex';
     }
   }
 
   showNone(): void {
     this.currentScreen = 'none';
     this.backdrop.style.display = 'none';
-    this.backdrop.classList.remove('main-live-3d');
+    this.backdrop.className = 'menu-backdrop';
   }
 
   setContinueNight(night: number | null, bestGrades?: Partial<Record<number, string>>): void {
@@ -109,131 +113,170 @@ export class MenuSystem {
   showMemo(title: string, body: string): void {
     this.currentScreen = 'memo';
     this.tutorialBanner.style.display = 'none';
-    this.backdrop.classList.remove('main-live-3d');
+    this.backdrop.className = 'menu-backdrop modal-scrim';
     this.backdrop.style.display = 'flex';
     this.backdrop.innerHTML = '';
 
-    const card = this.createCard(title, 'RECOVERED FACILITY INCIDENT DOSSIER // SUB-LEVEL 04');
-    card.classList.add('dossier-card');
+    const doc = document.createElement('div');
+    doc.className = 'dossier-sheet';
 
-    const bodyBox = document.createElement('div');
-    bodyBox.className = 'dossier-body';
-    bodyBox.textContent = body;
+    const stamp = document.createElement('div');
+    stamp.className = 'dossier-stamp';
+    stamp.innerHTML = '<span>CONFIDENTIAL // ARCHIVE LOG</span><span>SUB-LEVEL 04</span>';
 
-    const closeBtn = this.createButton('Close Dossier [E / Esc]', 'primary', () => {
-      this.callbacks.onCloseMemo?.();
-    });
+    const h = document.createElement('h2');
+    h.className = 'dossier-title';
+    h.textContent = title.toUpperCase();
 
-    card.append(bodyBox, closeBtn);
-    this.backdrop.appendChild(card);
+    const rule = document.createElement('div');
+    rule.className = 'hairline-rule';
+
+    const bodyEl = document.createElement('p');
+    bodyEl.className = 'dossier-body';
+    bodyEl.textContent = body;
+
+    const actions = document.createElement('div');
+    actions.className = 'sheet-actions';
+    actions.appendChild(
+      this.createActionButton('CLOSE ARCHIVE  [E / ESC]', 'primary', () => {
+        this.callbacks.onCloseMemo?.();
+      }),
+    );
+
+    doc.append(stamp, h, rule, bodyEl, actions);
+    this.backdrop.appendChild(doc);
   }
 
   showMain(): void {
     this.currentScreen = 'main';
     this.tutorialBanner.style.display = 'none';
-    this.backdrop.classList.add('main-live-3d');
+    this.backdrop.className = 'menu-backdrop main-live-3d';
     this.backdrop.style.display = 'flex';
     this.backdrop.innerHTML = '';
 
-    const rail = document.createElement('div');
-    rail.className = 'main-menu-rail';
+    const stage = document.createElement('div');
+    stage.className = 'title-stage';
 
-    const eyebrow = document.createElement('div');
-    eyebrow.className = 'menu-eyebrow';
-    eyebrow.textContent = 'FACILITY SUB-LEVEL 04  //  EMERGENCY POWER GRID';
+    const topStamp = document.createElement('div');
+    topStamp.className = 'title-eyebrow';
+    topStamp.textContent = 'SUB-LEVEL 04  //  EMERGENCY POWER PROTOCOL';
 
     const title = document.createElement('h1');
     title.className = 'hero-title';
     title.textContent = 'POWER CUT';
 
-    const sub = document.createElement('p');
-    sub.className = 'menu-subtitle';
-    sub.textContent =
-      'Threats freeze in light and hunt in darkness. Balance your facility power grid, outsmart adaptive stalkers, restore the breakers, and escape before dawn.';
+    const tagline = document.createElement('p');
+    tagline.className = 'title-tagline';
+    tagline.textContent = 'THREATS FREEZE IN LIGHT. DARKNESS HUNTS.';
 
-    rail.append(eyebrow, title, sub);
+    const divider = document.createElement('div');
+    divider.className = 'title-rule';
 
-    const gradeEntries = [1, 2, 3, 4]
-      .filter((n) => this.bestGrades[n])
-      .map((n) => `N${n}: ${this.bestGrades[n]}`);
-    if (gradeEntries.length > 0) {
-      const gradesBar = document.createElement('div');
-      gradesBar.className = 'menu-grades-strip';
-      gradesBar.textContent = `SHIFT RECORDS  •  ${gradeEntries.join('   ')}`;
-      rail.appendChild(gradesBar);
-    }
+    const nav = document.createElement('nav');
+    nav.className = 'title-nav';
+    nav.setAttribute('aria-label', 'Main Menu');
 
-    const actions = document.createElement('div');
-    actions.className = 'main-menu-actions';
+    const hoverCaption = document.createElement('div');
+    hoverCaption.className = 'title-hover-caption';
+    hoverCaption.textContent = 'Begin guided Night 1 shift inside Security Sector 01.';
 
-    if (this.continueNight !== null && this.continueNight > 1) {
-      actions.appendChild(
-        this.createButton(
-          `Continue Shift (Night ${this.continueNight})`,
-          'primary',
-          () => {
-            this.callbacks.onContinueGame();
-          },
-          'Resume from your saved night checkpoint.',
-        ),
+    const addNav = (
+      label: string,
+      caption: string,
+      onClick: () => void,
+      emphasized = false,
+    ): void => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `nav-item${emphasized ? ' emphasized' : ''}`;
+      btn.textContent = label;
+      btn.addEventListener('mouseenter', () => {
+        hoverCaption.textContent = caption;
+        this.callbacks.onUiHover?.();
+      });
+      btn.addEventListener('focus', () => {
+        hoverCaption.textContent = caption;
+      });
+      btn.addEventListener('click', () => {
+        this.callbacks.onUiConfirm?.();
+        onClick();
+      });
+      nav.appendChild(btn);
+    };
+
+    const hasContinue = this.continueNight !== null && this.continueNight > 1;
+    if (hasContinue) {
+      addNav(
+        `CONTINUE SHIFT  //  NIGHT 0${this.continueNight}`,
+        'Resume from your last saved night shift checkpoint.',
+        () => {
+          this.callbacks.onContinueGame();
+        },
+        true,
       );
     }
 
-    actions.append(
-      this.createButton(
-        'Start Shift (Night 1)',
-        this.continueNight !== null && this.continueNight > 1 ? 'secondary' : 'primary',
-        () => {
-          this.callbacks.onStartNewGame();
-        },
-        'Begin guided Night 1 with live tactical objectives.',
-      ),
-      this.createButton(
-        'How to Play & Field Guide',
-        'secondary',
-        () => {
-          this.guideReturnScreen = 'main';
-          this.activeGuideTab = 'goal';
-          this.showHowToPlay();
-        },
-        'Map, controls, flares, lockers, power grid & entities.',
-      ),
-      this.createButton(
-        'Custom Shift (Seed & Night)',
-        'secondary',
-        () => {
-          this.showCustomShift();
-        },
-        'Select any Night (1–4) and shareable procedural seed.',
-      ),
-      this.createButton(
-        'Settings & Accessibility',
-        'secondary',
-        () => {
-          this.settingsReturnScreen = 'main';
-          this.showSettings();
-        },
-        'Quality presets, sensitivity, audio, subtitles & photosensitivity safety.',
-      ),
+    addNav(
+      'START SHIFT  //  NIGHT 01',
+      'Begin a new shift with interactive Night 1 onboarding.',
+      () => {
+        this.callbacks.onStartNewGame();
+      },
+      !hasContinue,
+    );
+    addNav(
+      'FIELD ARCHIVE',
+      'Facility blueprint, controls, power protocol, tools, and entity dossiers.',
+      () => {
+        this.guideReturnScreen = 'main';
+        this.activeGuideTab = 'goal';
+        this.showHowToPlay();
+      },
+    );
+    addNav(
+      'CUSTOM SHIFT',
+      'Configure any Night (1–4) and shareable procedural seed.',
+      () => {
+        this.showCustomShift();
+      },
+    );
+    addNav(
+      'SYSTEM OPTIONS',
+      'Graphics quality, Zero-HUD immersion, audio, sensitivity & accessibility.',
+      () => {
+        this.settingsReturnScreen = 'main';
+        this.showSettings();
+      },
     );
 
-    const footerTag = document.createElement('div');
-    footerTag.className = 'menu-live-badge';
-    footerTag.textContent = '● LIVE FEED: SECURITY SECTOR 01  •  60 HZ SIMULATION';
+    const bottomMeta = document.createElement('div');
+    bottomMeta.className = 'title-bottom-meta';
 
-    rail.append(actions, footerTag);
-    this.backdrop.appendChild(rail);
+    const gradeEntries = [1, 2, 3, 4]
+      .filter((n) => this.bestGrades[n])
+      .map((n) => `<span>N0${n} <b>${this.bestGrades[n]}</b></span>`)
+      .join('');
+
+    const feedLine = document.createElement('div');
+    feedLine.className = 'title-feed-stamp';
+    feedLine.innerHTML =
+      `<i class="live-dot"></i><span>LIVE FEED // SEC-01</span>` +
+      (gradeEntries ? `<span class="meta-sep">|</span><span class="grade-tags">${gradeEntries}</span>` : '');
+
+    bottomMeta.append(hoverCaption, feedLine);
+    stage.append(topStamp, title, tagline, divider, nav, bottomMeta);
+    this.backdrop.appendChild(stage);
   }
 
   private showCustomShift(): void {
     this.currentScreen = 'custom';
-    this.backdrop.classList.remove('main-live-3d');
+    this.backdrop.className = 'menu-backdrop modal-scrim';
     this.backdrop.style.display = 'flex';
     this.backdrop.innerHTML = '';
 
-    const card = this.createCard(
-      'CUSTOM SHIFT',
-      'Pick any Night difficulty and shareable Seed for procedural item & entity placement.',
+    const panel = this.createArchitecturalPanel(
+      'CUSTOM SHIFT PARAMETERS',
+      'Select Night difficulty and procedural seed for shared shift runs.',
     );
 
     const form = document.createElement('div');
@@ -243,15 +286,17 @@ export class MenuSystem {
     let seedValue = 'power-cut-shift';
 
     form.appendChild(
-      this.createSelectRow('Night Difficulty', ['1', '2', '3', '4'], '1', (val) => {
+      this.createSegmentedRow('NIGHT DIFFICULTY', ['1', '2', '3', '4'], '1', (val) => {
         selectedNight = Number(val) || 1;
       }),
     );
 
+    const seedGroup = document.createElement('div');
+    seedGroup.className = 'setting-group';
     const seedRow = document.createElement('label');
     seedRow.className = 'setting-row';
     const seedSpan = document.createElement('span');
-    seedSpan.textContent = 'Facility Seed';
+    seedSpan.textContent = 'FACILITY SEED';
     const seedInput = document.createElement('input');
     seedInput.type = 'text';
     seedInput.value = seedValue;
@@ -260,39 +305,44 @@ export class MenuSystem {
       seedValue = seedInput.value.trim() || 'power-cut-shift';
     });
     seedRow.append(seedSpan, seedInput);
-    form.appendChild(seedRow);
+    seedGroup.appendChild(seedRow);
+    form.appendChild(seedGroup);
 
-    const launchBtn = this.createButton('Launch Custom Shift', 'primary', () => {
-      this.callbacks.onStartCustomShift(selectedNight, seedValue);
-    });
-    const backBtn = this.createButton('Back', 'secondary', () => {
-      this.showMain();
-    });
+    const actions = document.createElement('div');
+    actions.className = 'sheet-actions';
+    actions.append(
+      this.createActionButton('DEPLOY SHIFT', 'primary', () => {
+        this.callbacks.onStartCustomShift(selectedNight, seedValue);
+      }),
+      this.createActionButton('BACK', 'secondary', () => {
+        this.showMain();
+      }),
+    );
 
-    card.append(form, launchBtn, backBtn);
-    this.backdrop.appendChild(card);
+    panel.append(form, actions);
+    this.backdrop.appendChild(panel);
   }
 
   private showHowToPlay(): void {
     this.currentScreen = 'howto';
-    this.backdrop.classList.remove('main-live-3d');
+    this.backdrop.className = 'menu-backdrop modal-scrim';
     this.backdrop.style.display = 'flex';
     this.backdrop.innerHTML = '';
 
-    const card = this.createCard(
-      'HOW TO PLAY — FIELD GUIDE',
-      'Core Rule: Threats freeze when lit, hunt in darkness, and track loud noises.',
+    const panel = this.createArchitecturalPanel(
+      'FIELD ARCHIVE  //  SUB-LEVEL 04',
+      'Standard operating procedures, tactical hardware, and containment dossiers.',
+      true,
     );
-    card.classList.add('wide');
 
     const tabs = document.createElement('div');
     tabs.className = 'guide-tabs';
 
     const tabDefs: readonly { id: GuideTab; label: string }[] = [
-      { id: 'goal', label: 'Goal & Map' },
-      { id: 'controls', label: 'Controls' },
-      { id: 'power', label: 'Power & Tools' },
-      { id: 'threats', label: 'Threats & Nights' },
+      { id: 'goal', label: '01  DIRECTIVE' },
+      { id: 'controls', label: '02  CONTROLS' },
+      { id: 'power', label: '03  GRID & GEAR' },
+      { id: 'threats', label: '04  ENTITIES' },
     ];
 
     for (const def of tabDefs) {
@@ -300,7 +350,11 @@ export class MenuSystem {
       btn.type = 'button';
       btn.className = `guide-tab${this.activeGuideTab === def.id ? ' active' : ''}`;
       btn.textContent = def.label;
+      btn.addEventListener('mouseenter', () => {
+        this.callbacks.onUiHover?.();
+      });
       btn.addEventListener('click', () => {
+        this.callbacks.onUiConfirm?.();
         this.activeGuideTab = def.id;
         this.showHowToPlay();
       });
@@ -312,18 +366,18 @@ export class MenuSystem {
     body.innerHTML = this.renderGuideTab(this.activeGuideTab);
 
     const actions = document.createElement('div');
-    actions.className = 'guide-actions';
+    actions.className = 'sheet-actions';
 
     if (this.guideReturnScreen === 'main') {
       actions.appendChild(
-        this.createButton('Start Guided Night 1', 'primary', () => {
+        this.createActionButton('DEPLOY NIGHT 01', 'primary', () => {
           this.callbacks.onStartNewGame();
         }),
       );
     }
     actions.appendChild(
-      this.createButton(
-        this.guideReturnScreen === 'pause' ? 'Back to Pause Menu' : 'Back to Main Menu',
+      this.createActionButton(
+        this.guideReturnScreen === 'pause' ? 'RETURN TO PAUSE' : 'RETURN TO TITLE',
         'secondary',
         () => {
           if (this.guideReturnScreen === 'pause') {
@@ -335,8 +389,8 @@ export class MenuSystem {
       ),
     );
 
-    card.append(tabs, body, actions);
-    this.backdrop.appendChild(card);
+    panel.append(tabs, body, actions);
+    this.backdrop.appendChild(panel);
   }
 
   private renderGuideTab(tab: GuideTab): string {
@@ -344,84 +398,81 @@ export class MenuSystem {
       case 'goal':
         return `
           <div class="guide-highlight">
-            <strong>Your Goal:</strong> Collect the <strong>Keycard(s)</strong> &amp; <strong>Power Fuses</strong>, install the fuses in the <strong>Generator Bay Breaker</strong>, then escape through the <strong>Research Lab North Exit</strong>.
+            <strong>PRIMARY DIRECTIVE:</strong> Recover <strong>Keycard(s)</strong> &amp; <strong>Power Fuses</strong>, install all fuses in the <strong>Generator Bay Breaker</strong>, and escape through the <strong>Research Lab North Airlock</strong>.
           </div>
           <div class="guide-steps">
-            <div><strong>1. First 5 Seconds:</strong> Safe grace period (no fuel or battery drain until you open a door or 5s pass).</div>
-            <div><strong>2. Explore &amp; Loot:</strong> Search for glowing <strong>Keycards</strong>, <strong>Fuses</strong>, and <strong>Batteries</strong> (+35%). Peek through the Security Observation Window before stepping out!</div>
-            <div><strong>3. Stealth &amp; Tools:</strong> Sprinting &amp; door slams draw threats! Crouch (<code>C</code>), hide in <strong>Maintenance Lockers</strong> (<code>E</code>), throw <strong>Flares</strong> (<code>G</code>), or fire a <strong>Strobe Burst</strong> (<code>RMB</code>/<code>V</code>).</div>
-            <div><strong>4. Restore &amp; Escape:</strong> Install fuses at the <strong>Generator Bay Breaker</strong> and escape through the <strong>Research Lab Airlock</strong>.</div>
+            <div><strong>01 · GRACE WINDOW:</strong> First 5 seconds burn zero fuel/battery until you open a bulkhead door.</div>
+            <div><strong>02 · RECONNAISSANCE:</strong> Check the Security Observation Window, 4-Cam CCTV, and <code>Tab</code> Wrist Blueprint before crossing dark wings.</div>
+            <div><strong>03 · STEALTH &amp; TOOLS:</strong> Sprinting &amp; slammed bulkheads draw Stalkers. Hold <code>E</code> to crack doors silently, crouch <code>C</code>, hide in Lockers, drop <code>G</code> Flares, or fire <code>RMB</code> Strobe.</div>
+            <div><strong>04 · RESTORE &amp; EXTRACT:</strong> Hold <code>E</code> at the Generator Bay Breaker to seat fuses, then sprint to the Research Lab Exit.</div>
           </div>
           <div class="mini-map" aria-label="Facility room map">
             <div class="map-row">
-              <div class="map-room lab"><strong>RESEARCH LAB</strong><span>North Exit Airlock • Locker<br/>(Lab Keycard)</span></div>
+              <div class="map-room lab"><strong>RESEARCH LAB</strong><span>North Exit Airlock · Locker · Keycard</span></div>
             </div>
             <div class="map-row mid">
-              <div class="map-room storage"><strong>STORAGE</strong><span>Low duct [C] • Locker<br/>Loot &amp; crates</span></div>
-              <div class="map-room corridor"><strong>MAIN CORRIDOR</strong><span>Central hub • Locker<br/>Wall switches</span></div>
-              <div class="map-room generator"><strong>GENERATOR BAY</strong><span>Refuel (+30%)<br/>Main Breaker</span></div>
+              <div class="map-room storage"><strong>STORAGE</strong><span>Low duct [C] · Locker</span></div>
+              <div class="map-room corridor"><strong>MAIN CORRIDOR</strong><span>Central hub · Locker</span></div>
+              <div class="map-room generator"><strong>GENERATOR BAY</strong><span>Refuel · Main Breaker</span></div>
             </div>
             <div class="map-row">
-              <div class="map-room security"><strong>SECURITY OFFICE (START)</strong><span>CCTV Terminal • Observation Glass • Charging Dock</span></div>
+              <div class="map-room security"><strong>SECURITY OFFICE (START)</strong><span>CCTV Terminal · Observation Glass · Charging Dock</span></div>
             </div>
           </div>
         `;
       case 'controls':
         return `
           <div class="control-grid">
-            <div><code>WASD</code> / <code>Arrows</code></div><div>Move around the facility</div>
-            <div><code>Shift</code></div><div>Sprint (drains stamina, loud footsteps) / Hold breath in locker</div>
-            <div><code>C</code> / <code>Ctrl</code></div><div>Crouch (silent movement &amp; fit under Storage duct)</div>
-            <div><code>Mouse</code></div><div>Click canvas to lock look (or drag to turn)</div>
-            <div><code>E</code></div><div>Tap: Open/Close, Pickups, Switches, Lockers, CCTV • <strong>Hold [E]</strong>: Slow silent door peek / Refuel / Install Fuse</div>
-            <div><code>Tab</code></div><div>Raise 3D Wrist Blueprint Tablet (live room power &amp; motion blips)</div>
-            <div><code>U</code></div><div>Hold UV Inspect mode (reveals hidden fluorescent survivor warnings on walls!)</div>
-            <div><code>Q</code></div><div>Power OFF the Security Terminal (saves 280W) while looking at it</div>
-            <div><code>F</code></div><div>Toggle Flashlight — or IR Floodlight inside CCTV</div>
-            <div><code>Right-Click</code> / <code>V</code></div><div>Overclocked Strobe Burst (-15% battery, forces instant Stalker/Lurker retreat!)</div>
-            <div><code>G</code></div><div>Throw Emergency Chemical Flare (12s crimson light freeze zone!)</div>
-            <div><code>1-4</code> / <code>A-D</code> <em>(CCTV)</em></div><div>Switch cameras directly: Corridor, Storage, Generator, Lab</div>
-            <div><code>M</code> / <code>P</code> / <code>Esc</code></div><div>Mute audio / Pause, Settings &amp; Field Guide</div>
+            <div><code>WASD</code> / <code>ARROWS</code></div><div>Move across facility sectors</div>
+            <div><code>SHIFT</code></div><div>Sprint (loud footsteps, drains stamina) · Hold breath inside Locker</div>
+            <div><code>C</code> / <code>CTRL</code></div><div>Crouch (silent stealth &amp; pass under low Storage duct)</div>
+            <div><code>E</code> <em>(TAP / HOLD)</em></div><div>Tap: Interact / Open · Hold: Silent door peek (0.34s) or Refuel / Fuse (1.6s)</div>
+            <div><code>Q</code></div><div>Standby Security Terminal (-280W) while facing desk CRT</div>
+            <div><code>F</code></div><div>Toggle Flashlight · Toggle CCTV IR Floodlight</div>
+            <div><code>RMB</code> / <code>V</code></div><div>Overclocked Strobe Burst (-15% battery, forces instant Stalker/Lurker retreat)</div>
+            <div><code>G</code></div><div>Throw Emergency Chemical Flare (12s crimson freeze zone)</div>
+            <div><code>TAB</code></div><div>Raise 3D Wrist Blueprint Tablet (live room power &amp; acoustic blips)</div>
+            <div><code>U</code> <em>(HOLD)</em></div><div>UV Inspect mode (reveals hidden fluorescent wall warnings)</div>
+            <div><code>1–4</code> / <code>A D</code></div><div>Switch live security feeds inside CCTV monitor</div>
+            <div><code>M</code> / <code>P</code> / <code>ESC</code></div><div>Mute audio · Suspend shift &amp; access System Options</div>
           </div>
-          <p class="guide-note"><strong>Gamepad:</strong> Left stick move • Right stick look • <code>A</code> Interact • <code>X</code> Flashlight • <code>B</code> Crouch • <code>LB/L3</code> Sprint. <strong>Touch:</strong> Drag left to move, right to look, tap buttons.</p>
+          <p class="guide-note">Gamepad (standard twin-stick) and Touch dual-zone controls are supported automatically.</p>
         `;
       case 'power':
         return `
-          <p><strong>HUD Telemetry (Top-Right):</strong></p>
           <ul>
-            <li><strong>Biometric ECG:</strong> Accelerates and turns crimson as threats close in.</li>
-            <li><strong>Generator Fuel:</strong> Runs all rooms &amp; terminals. Hits <code>0%</code> = total <strong>Blackout</strong>. Refuel <code>+30%</code> at the Generator Bay.</li>
-            <li><strong>Power Load (W):</strong> Overloading sheds lowest-priority devices first: <strong>Terminal (280W) / Charger (180W) → Room Lights (220W) → Closed Doors (60W)</strong>.</li>
-            <li><strong>Flashlight &amp; Strobe:</strong> Diegetic LED ring on your 3D flashlight shows charge. Fire <code>Right-Click / V</code> Strobe Burst (-15% battery) in emergencies to force an immediate retreat!</li>
-            <li><strong>Emergency Flares (<code>G</code>):</strong> 3 chemical glow flares per shift. Bounces off walls and casts a 12s crimson safe-light zone that freezes entities even during blackouts!</li>
+            <li><strong>GRID FUEL:</strong> Sustains all overhead fixtures, terminal, and door seals. Hits <code>0%</code> = Total Blackout. Hold <code>E</code> at Generator Bay to refuel (+30%).</li>
+            <li><strong>PRIORITY LOAD SHEDDING:</strong> Exceeding capacity sheds lowest priority first: <strong>Terminal (280W) / Charger (180W) → Room Lights (220W) → Closed Bulkheads (60W)</strong>.</li>
+            <li><strong>TORCH &amp; STROBE:</strong> Monitor battery via the glowing LED collar on your 3D flashlight. Discharge <code>RMB / V</code> Strobe in emergencies to repel Stalkers/Lurkers instantly.</li>
+            <li><strong>EMERGENCY FLARES (<code>G</code>):</strong> 3 flares per shift. Bounces off walls and emits a 12-second crimson safe-light zone that freezes threats even during blackouts.</li>
+            <li><strong>LOCKERS &amp; ZERO-HUD:</strong> Press <code>E</code> on slatted steel Maintenance Lockers to conceal yourself; toggle Zero-HUD Immersion in System Options for pure diegetic survival.</li>
           </ul>
-          <p><strong>Hiding Lockers:</strong> Press <code>E</code> on slatted steel Maintenance Lockers to hide from patrolling entities; hold <code>Shift</code> to steady your breathing.</p>
         `;
       case 'threats':
         return `
           <div class="threat-list">
             <div class="threat-item">
-              <strong>Stalker</strong> <span class="badge">Night 1+</span>
-              <div>Hunts in darkness and investigates sprint/door sounds; red eyes turn icy blue when frozen. Hold beam (~5.5s) or fire Strobe Burst to force retreat.</div>
+              <div class="threat-head"><strong>STALKER</strong><span>NIGHT 01+</span></div>
+              <div>Hunts in darkness, investigates sprint/door sounds, tracks your eyes, and violently pounds closed bulkhead doors. Hold light (~5.5s) or fire Strobe Burst to force retreat.</div>
             </div>
             <div class="threat-item">
-              <strong>Lurker</strong> <span class="badge">Night 2+</span>
-              <div>Biomechanical arachnid ambushing fast from dark corners. Sweep dark rooms with light before stepping in; light forces retreat in <strong>3.0s</strong>.</div>
+              <div class="threat-head"><strong>LURKER</strong><span>NIGHT 02+</span></div>
+              <div>Biomechanical arachnid clinging inverted to dark ceiling conduits before dropping down to ambush. Sweep ceilings and corners before entering; 3.0s of light repels it.</div>
             </div>
             <div class="threat-item">
-              <strong>Mimic</strong> <span class="badge">Night 3+</span>
-              <div>Indistinguishable from reinforced SUPPLY-04 crates. Hinges open and stalks <strong>only</strong> when unobserved <strong>and</strong> unlit.</div>
+              <div class="threat-head"><strong>MIMIC</strong><span>NIGHT 03+</span></div>
+              <div>Indistinguishable from reinforced SUPPLY-04 crates. Splits open with dark tendrils only when unlit AND outside your FOV. Never turn your back in the dark.</div>
             </div>
             <div class="threat-item">
-              <strong>Light-eater</strong> <span class="badge">Night 4</span>
-              <div>Floating Tesla siphon arcing lightning into lit ceiling fixtures to drain fuel (<strong>2.4/s</strong>). Lure away with flashlight or seal behind closed doors.</div>
+              <div class="threat-head"><strong>LIGHT-EATER</strong><span>NIGHT 04</span></div>
+              <div>Floating Tesla siphon arcing lightning into lit ceiling fixtures to drain generator fuel (2.4/s). Lure away with your flashlight beam or lock behind sealed doors.</div>
             </div>
           </div>
           <div class="control-grid compact">
-            <div><strong>Night 1</strong></div><div>2 Fuses • Lab Keycard • 1000W • Stalker</div>
-            <div><strong>Night 2</strong></div><div>3 Fuses • Lab Keycard • 950W • +Lurker</div>
-            <div><strong>Night 3</strong></div><div>3 Fuses • Lab + Gen Key • 900W • +Mimic</div>
-            <div><strong>Night 4</strong></div><div>4 Fuses • Lab + Gen Key • 850W • +Light-eater</div>
+            <div><strong>NIGHT 01</strong></div><div>2 Fuses · Lab Keycard · 1000W · Stalker</div>
+            <div><strong>NIGHT 02</strong></div><div>3 Fuses · Lab Keycard · 950W · +Lurker</div>
+            <div><strong>NIGHT 03</strong></div><div>3 Fuses · Lab + Gen Key · 900W · +Mimic</div>
+            <div><strong>NIGHT 04</strong></div><div>4 Fuses · Lab + Gen Key · 850W · +Light-eater</div>
           </div>
         `;
     }
@@ -430,36 +481,66 @@ export class MenuSystem {
   showPause(): void {
     this.currentScreen = 'pause';
     this.tutorialBanner.style.display = 'none';
-    this.backdrop.classList.remove('main-live-3d');
+    this.backdrop.className = 'menu-backdrop pause-scrim';
     this.backdrop.style.display = 'flex';
     this.backdrop.innerHTML = '';
 
-    const card = this.createCard('SHIFT PAUSED', 'Click Resume to re-lock mouse and continue.');
-    card.append(
-      this.createButton('Resume', 'primary', () => {
+    const stage = document.createElement('div');
+    stage.className = 'pause-stage';
+
+    const eyebrow = document.createElement('div');
+    eyebrow.className = 'title-eyebrow';
+    eyebrow.textContent = 'SHIFT SUSPENDED  //  SUB-LEVEL 04';
+
+    const heading = document.createElement('h1');
+    heading.className = 'pause-title';
+    heading.textContent = 'PAUSED';
+
+    const rule = document.createElement('div');
+    rule.className = 'title-rule';
+
+    const nav = document.createElement('nav');
+    nav.className = 'title-nav';
+
+    const addPause = (label: string, onClick: () => void, emphasized = false): void => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `nav-item${emphasized ? ' emphasized' : ''}`;
+      btn.textContent = label;
+      btn.addEventListener('mouseenter', () => {
+        this.callbacks.onUiHover?.();
+      });
+      btn.addEventListener('click', () => {
+        this.callbacks.onUiConfirm?.();
+        onClick();
+      });
+      nav.appendChild(btn);
+    };
+
+    addPause(
+      'RESUME SHIFT',
+      () => {
         this.callbacks.onResume();
-      }),
-      this.createButton(
-        'How to Play & Field Guide',
-        'secondary',
-        () => {
-          this.guideReturnScreen = 'pause';
-          this.showHowToPlay();
-        },
-        'Check controls, room map, flares, lockers & threats.',
-      ),
-      this.createButton('Settings & Accessibility', 'secondary', () => {
-        this.settingsReturnScreen = 'pause';
-        this.showSettings();
-      }),
-      this.createButton('Restart Night', 'secondary', () => {
-        this.callbacks.onRestartNight();
-      }),
-      this.createButton('Quit to Main Menu', 'secondary', () => {
-        this.callbacks.onQuitToMain();
-      }),
+      },
+      true,
     );
-    this.backdrop.appendChild(card);
+    addPause('FIELD ARCHIVE', () => {
+      this.guideReturnScreen = 'pause';
+      this.showHowToPlay();
+    });
+    addPause('SYSTEM OPTIONS', () => {
+      this.settingsReturnScreen = 'pause';
+      this.showSettings();
+    });
+    addPause('RESTART NIGHT', () => {
+      this.callbacks.onRestartNight();
+    });
+    addPause('ABORT TO TITLE', () => {
+      this.callbacks.onQuitToMain();
+    });
+
+    stage.append(eyebrow, heading, rule, nav);
+    this.backdrop.appendChild(stage);
   }
 
   showDeath(
@@ -468,7 +549,7 @@ export class MenuSystem {
   ): void {
     this.currentScreen = 'death';
     this.tutorialBanner.style.display = 'none';
-    this.backdrop.classList.remove('main-live-3d');
+    this.backdrop.className = 'menu-backdrop death-scrim';
     this.backdrop.style.display = 'flex';
     this.backdrop.innerHTML = '';
 
@@ -478,35 +559,47 @@ export class MenuSystem {
       mimic: 'OVERRUN BY A MIMIC',
       blackout: 'CONSUMED IN THE DARK',
     };
-    const card = this.createCard(
-      titleMap[killer] ?? 'CAUGHT IN THE DARK',
-      DEATH_HINTS[killer] ?? DEATH_HINTS['stalker'] ?? '',
-    );
-    card.classList.add('danger');
 
-    card.append(
-      this.createButton('Retry Night [R]', 'primary', () => {
+    const stage = document.createElement('div');
+    stage.className = 'end-stage';
+
+    const eyebrow = document.createElement('div');
+    eyebrow.className = 'end-eyebrow danger';
+    eyebrow.textContent = 'BIOMETRIC SIGNAL TERMINATED';
+
+    const h = document.createElement('h1');
+    h.className = 'end-title danger';
+    h.textContent = titleMap[killer] ?? 'SIGNAL LOST';
+
+    const rule = document.createElement('div');
+    rule.className = 'end-rule danger';
+
+    const hint = document.createElement('p');
+    hint.className = 'end-hint';
+    hint.textContent = DEATH_HINTS[killer] ?? DEATH_HINTS['stalker'] ?? '';
+
+    const actions = document.createElement('div');
+    actions.className = 'end-actions';
+    actions.appendChild(
+      this.createActionButton('RETRY SHIFT  [R]', 'primary', () => {
         this.callbacks.onRestartNight();
       }),
     );
     if (report) {
-      card.append(
-        this.createButton(
-          'Download Incident Report Card (PNG)',
-          'secondary',
-          () => {
-            downloadIncidentReportCard(report);
-          },
-          'Save a stylized shift dossier image with seed & telemetry.',
-        ),
+      actions.appendChild(
+        this.createActionButton('EXPORT INCIDENT DOSSIER (PNG)', 'secondary', () => {
+          downloadIncidentReportCard(report);
+        }),
       );
     }
-    card.append(
-      this.createButton('Main Menu', 'secondary', () => {
+    actions.appendChild(
+      this.createActionButton('ABORT TO TITLE', 'secondary', () => {
         this.callbacks.onQuitToMain();
       }),
     );
-    this.backdrop.appendChild(card);
+
+    stage.append(eyebrow, h, rule, hint, actions);
+    this.backdrop.appendChild(stage);
   }
 
   showVictory(
@@ -517,73 +610,102 @@ export class MenuSystem {
   ): void {
     this.currentScreen = 'victory';
     this.tutorialBanner.style.display = 'none';
-    this.backdrop.classList.remove('main-live-3d');
+    this.backdrop.className = 'menu-backdrop victory-scrim';
     this.backdrop.style.display = 'flex';
     this.backdrop.innerHTML = '';
 
-    const baseText = isFinalNight
-      ? 'You survived all 4 nights and restored the facility grid!'
-      : 'Breaker restored and airlock reached. Prepare for the next shift.';
-    const subtitle = evalSummary ? `${evalSummary}\n\n${baseText}` : baseText;
+    const stage = document.createElement('div');
+    stage.className = 'end-stage';
 
-    const card = this.createCard(`NIGHT ${nightNumber} SURVIVED`, subtitle);
-    card.classList.add('success');
+    const topRow = document.createElement('div');
+    topRow.className = 'victory-head-row';
 
+    const leftCol = document.createElement('div');
+    const eyebrow = document.createElement('div');
+    eyebrow.className = 'end-eyebrow success';
+    eyebrow.textContent = isFinalNight ? 'ALL SHIFTS CLEARED' : 'GRID RESTORED // AIRLOCK REACHED';
+
+    const h = document.createElement('h1');
+    h.className = 'end-title';
+    h.textContent = `NIGHT 0${nightNumber} SURVIVED`;
+    leftCol.append(eyebrow, h);
+
+    topRow.appendChild(leftCol);
+
+    if (report?.grade) {
+      const seal = document.createElement('div');
+      seal.className = 'grade-stamp-seal';
+      seal.innerHTML = `<span>RANK</span><strong>${report.grade}</strong>`;
+      topRow.appendChild(seal);
+    }
+
+    const rule = document.createElement('div');
+    rule.className = 'end-rule success';
+
+    const summary = document.createElement('p');
+    summary.className = 'end-hint';
+    summary.textContent = evalSummary
+      ? `${evalSummary} — ${isFinalNight ? 'Facility emergency power stabilized.' : 'Prepare for next shift.'}`
+      : 'Breaker restored and airlock reached.';
+
+    const actions = document.createElement('div');
+    actions.className = 'end-actions';
     if (!isFinalNight) {
-      card.append(
-        this.createButton(`Proceed to Night ${nightNumber + 1} [Enter]`, 'primary', () => {
+      actions.appendChild(
+        this.createActionButton(`PROCEED TO NIGHT 0${nightNumber + 1}  [ENTER]`, 'primary', () => {
           this.callbacks.onNextNight();
         }),
       );
     }
     if (report) {
-      card.append(
-        this.createButton(
-          'Download Incident Report Card (PNG)',
-          'secondary',
-          () => {
-            downloadIncidentReportCard(report);
-          },
-          'Save a stylized rank card with your shareable facility seed.',
-        ),
+      actions.appendChild(
+        this.createActionButton('EXPORT INCIDENT DOSSIER (PNG)', 'secondary', () => {
+          downloadIncidentReportCard(report);
+        }),
       );
     }
-    card.append(
-      this.createButton('Replay Night [R]', 'secondary', () => {
+    actions.append(
+      this.createActionButton('REPLAY SHIFT  [R]', 'secondary', () => {
         this.callbacks.onRestartNight();
       }),
-      this.createButton('Main Menu', 'secondary', () => {
+      this.createActionButton('RETURN TO TITLE', 'secondary', () => {
         this.callbacks.onQuitToMain();
       }),
     );
-    this.backdrop.appendChild(card);
+
+    stage.append(topRow, rule, summary, actions);
+    this.backdrop.appendChild(stage);
   }
 
   private showSettings(): void {
     this.currentScreen = 'settings';
-    this.backdrop.classList.remove('main-live-3d');
+    this.backdrop.className = 'menu-backdrop modal-scrim';
     this.backdrop.style.display = 'flex';
     this.backdrop.innerHTML = '';
 
-    const card = this.createCard('SETTINGS & ACCESSIBILITY', 'Changes apply immediately.');
+    const panel = this.createArchitecturalPanel(
+      'SYSTEM OPTIONS',
+      'Hardware presets, controls, audio, and accessibility apply immediately.',
+    );
+
     const form = document.createElement('div');
     form.className = 'settings-form';
 
     form.appendChild(
-      this.createSelectRow(
-        'Graphics Quality',
+      this.createSegmentedRow(
+        'GRAPHICS QUALITY',
         ['low', 'medium', 'high'],
         this.settings.quality,
         (val) => {
           this.updateSettings({ quality: val as QualityPreset });
         },
-        'HIGH enables HDR bloom, dual-room shadows & 1024px flashlight shadows. LOW optimizes for older GPUs.',
+        'HIGH enables live wet floor reflections, Depth-SSAO, HDR bloom & 1024px flashlight shadows.',
       ),
     );
 
     form.appendChild(
       this.createRangeRow(
-        'Mouse Sensitivity',
+        'LOOK SENSITIVITY',
         0.4,
         2.5,
         0.1,
@@ -591,13 +713,12 @@ export class MenuSystem {
         (val) => {
           this.updateSettings({ sensitivity: val });
         },
-        'Higher values turn the camera faster with smaller mouse movement.',
       ),
     );
 
     form.appendChild(
       this.createRangeRow(
-        'Master Volume (%)',
+        'MASTER AUDIO (%)',
         0,
         100,
         5,
@@ -605,64 +726,67 @@ export class MenuSystem {
         (val) => {
           this.updateSettings({ volume: val });
         },
-        'Controls 3D reverb footsteps, drones, occlusion & horror stingers. Press [M] to mute.',
       ),
     );
 
     form.appendChild(
-      this.createCheckboxRow(
-        'Audio Subtitles',
+      this.createToggleRow(
+        'AUDIO SUBTITLES',
         this.settings.subtitles,
         (checked) => {
           this.updateSettings({ subtitles: checked });
         },
-        'Shows text captions for footsteps, doors, freezes, outages & flares.',
+        'Display captions for occluded footsteps, door pounds, freezes, and grid events.',
       ),
     );
 
     form.appendChild(
-      this.createCheckboxRow(
-        'Reduced Motion',
+      this.createToggleRow(
+        'REDUCED MOTION',
         this.settings.reducedMotion,
         (checked) => {
           this.updateSettings({ reducedMotion: checked });
         },
-        'Turns off head-bob, viewmodel sway, catch camera shake & chromatic aberration.',
+        'Disables head-bob, viewmodel sway, CRT camera dolly, catch shake, and chromatic distortion.',
       ),
     );
 
     form.appendChild(
-      this.createCheckboxRow(
-        'Flicker Reduction (Photosensitivity Safe)',
+      this.createToggleRow(
+        'FLICKER REDUCTION',
         this.settings.flickerReduction,
         (checked) => {
           this.updateSettings({ flickerReduction: checked });
         },
-        'Replaces rapid strobing & harsh flashes with smooth dimming.',
+        'Photosensitivity safe: smooth dimming replaces rapid strobes and fluorescent sputters.',
       ),
     );
 
     form.appendChild(
-      this.createCheckboxRow(
-        'Zero-HUD Immersion Mode (Hardcore)',
+      this.createToggleRow(
+        'ZERO-HUD IMMERSION',
         Boolean(this.settings.immersiveHud),
         (checked) => {
           this.updateSettings({ immersiveHud: checked });
         },
-        'Hides screen-space HUD bars — survive using your flashlight LED ring, 3D desk CRT & [Tab] Wrist Tablet!',
+        'Removes HUD meters—survive strictly via the 3D flashlight LED ring, desk CRT & [Tab] Wrist Tablet.',
       ),
     );
 
-    const backBtn = this.createButton('Back', 'secondary', () => {
-      if (this.settingsReturnScreen === 'pause') {
-        this.showPause();
-      } else {
-        this.showMain();
-      }
-    });
+    const actions = document.createElement('div');
+    actions.className = 'sheet-actions';
+    actions.appendChild(
+      this.createActionButton('BACK', 'secondary', () => {
+        if (this.settingsReturnScreen === 'pause') {
+          this.showPause();
+        } else {
+          this.showMain();
+        }
+      }),
+    );
 
-    card.append(form, backBtn);
-    this.backdrop.appendChild(card);
+    panel.append(form, actions);
+    this.backdrop.appendChild(panel);
   }
 
   private updateSettings(patch: Partial<GameSettings>): void {
@@ -670,43 +794,45 @@ export class MenuSystem {
     this.callbacks.onSettingsChange(this.settings);
   }
 
-  private createCard(title: string, subtitle: string): HTMLDivElement {
-    const card = document.createElement('div');
-    card.className = 'menu-card';
+  private createArchitecturalPanel(title: string, subtitle: string, wide = false): HTMLDivElement {
+    const panel = document.createElement('div');
+    panel.className = `arch-panel${wide ? ' wide' : ''}`;
+
     const h = document.createElement('h1');
+    h.className = 'arch-panel-title';
     h.textContent = title;
+
     const p = document.createElement('p');
-    p.className = 'menu-subtitle';
+    p.className = 'arch-panel-sub';
     p.textContent = subtitle;
-    card.append(h, p);
-    return card;
+
+    const rule = document.createElement('div');
+    rule.className = 'hairline-rule';
+
+    panel.append(h, p, rule);
+    return panel;
   }
 
-  private createButton(
+  private createActionButton(
     label: string,
     variant: 'primary' | 'secondary',
     onClick: () => void,
-    description?: string,
   ): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `menu-btn ${variant}${description ? ' with-desc' : ''}`;
-    if (description) {
-      const title = document.createElement('span');
-      title.className = 'menu-btn-title';
-      title.textContent = label;
-      const desc = document.createElement('span');
-      desc.className = 'menu-btn-desc';
-      desc.textContent = description;
-      btn.append(title, desc);
-    } else {
-      btn.textContent = label;
-    }
-    btn.addEventListener('click', onClick);
+    btn.className = `action-btn ${variant}`;
+    btn.textContent = label;
+    btn.addEventListener('mouseenter', () => {
+      this.callbacks.onUiHover?.();
+    });
+    btn.addEventListener('click', () => {
+      this.callbacks.onUiConfirm?.();
+      onClick();
+    });
     return btn;
   }
 
-  private createSelectRow(
+  private createSegmentedRow(
     label: string,
     options: readonly string[],
     current: string,
@@ -715,22 +841,34 @@ export class MenuSystem {
   ): HTMLDivElement {
     const wrap = document.createElement('div');
     wrap.className = 'setting-group';
-    const row = document.createElement('label');
+    const row = document.createElement('div');
     row.className = 'setting-row';
     const span = document.createElement('span');
     span.textContent = label;
-    const select = document.createElement('select');
+
+    const seg = document.createElement('div');
+    seg.className = 'seg-control';
+    let activeVal = current;
+
+    const btns: HTMLButtonElement[] = [];
     for (const opt of options) {
-      const o = document.createElement('option');
-      o.value = opt;
-      o.textContent = opt.toUpperCase();
-      if (opt === current) o.selected = true;
-      select.appendChild(o);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `seg-btn${opt === activeVal ? ' active' : ''}`;
+      b.textContent = opt.toUpperCase();
+      b.addEventListener('click', () => {
+        activeVal = opt;
+        this.callbacks.onUiConfirm?.();
+        for (const other of btns) {
+          other.classList.toggle('active', other === b);
+        }
+        onChange(opt);
+      });
+      btns.push(b);
+      seg.appendChild(b);
     }
-    select.addEventListener('change', () => {
-      onChange(select.value);
-    });
-    row.append(span, select);
+
+    row.append(span, seg);
     wrap.appendChild(row);
     if (hint) {
       const desc = document.createElement('div');
@@ -748,37 +886,40 @@ export class MenuSystem {
     step: number,
     current: number,
     onChange: (value: number) => void,
-    hint?: string,
   ): HTMLDivElement {
     const wrap = document.createElement('div');
     wrap.className = 'setting-group';
     const row = document.createElement('label');
     row.className = 'setting-row';
     const span = document.createElement('span');
-    span.textContent = `${label}: ${current}`;
+    span.textContent = label;
+
+    const right = document.createElement('div');
+    right.className = 'range-wrap';
+    const valReadout = document.createElement('span');
+    valReadout.className = 'range-val';
+    valReadout.textContent = String(current);
+
     const input = document.createElement('input');
     input.type = 'range';
+    input.className = 'tactical-range';
     input.min = String(min);
     input.max = String(max);
     input.step = String(step);
     input.value = String(current);
     input.addEventListener('input', () => {
       const num = Number(input.value);
-      span.textContent = `${label}: ${num}`;
+      valReadout.textContent = String(num);
       onChange(num);
     });
-    row.append(span, input);
+
+    right.append(input, valReadout);
+    row.append(span, right);
     wrap.appendChild(row);
-    if (hint) {
-      const desc = document.createElement('div');
-      desc.className = 'setting-hint';
-      desc.textContent = hint;
-      wrap.appendChild(desc);
-    }
     return wrap;
   }
 
-  private createCheckboxRow(
+  private createToggleRow(
     label: string,
     checked: boolean,
     onChange: (checked: boolean) => void,
@@ -786,17 +927,28 @@ export class MenuSystem {
   ): HTMLDivElement {
     const wrap = document.createElement('div');
     wrap.className = 'setting-group';
-    const row = document.createElement('label');
-    row.className = 'setting-row checkbox';
-    const input = document.createElement('input');
-    input.type = 'checkbox';
-    input.checked = checked;
-    input.addEventListener('change', () => {
-      onChange(input.checked);
-    });
+    const row = document.createElement('div');
+    row.className = 'setting-row';
     const span = document.createElement('span');
     span.textContent = label;
-    row.append(input, span);
+
+    let state = checked;
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = `hw-toggle${state ? ' on' : ''}`;
+    toggleBtn.setAttribute('aria-pressed', String(state));
+    toggleBtn.innerHTML = `<span class="hw-toggle-led"></span><span class="hw-toggle-text">${state ? 'ON' : 'OFF'}</span>`;
+    toggleBtn.addEventListener('click', () => {
+      state = !state;
+      this.callbacks.onUiConfirm?.();
+      toggleBtn.classList.toggle('on', state);
+      toggleBtn.setAttribute('aria-pressed', String(state));
+      const txt = toggleBtn.querySelector('.hw-toggle-text');
+      if (txt) txt.textContent = state ? 'ON' : 'OFF';
+      onChange(state);
+    });
+
+    row.append(span, toggleBtn);
     wrap.appendChild(row);
     if (hint) {
       const desc = document.createElement('div');
