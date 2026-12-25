@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import './style.css';
+import { AiDirector } from './ai/aiDirector';
 import { NoiseSystem } from './ai/noiseSystem';
 import { AudioEngine } from './audio/audioEngine';
 import { computeAudioOcclusion, computeThreatTension } from './audio/spatialMath';
+import { CameraDolly } from './core/cameraDolly';
 import { CatchSequence } from './core/catchSequence';
 import { GameLoop } from './core/gameLoop';
 import { InputManager, type InputSnapshot } from './core/input';
@@ -11,18 +13,21 @@ import { PostProcessPipeline } from './core/postProcessing';
 import { SeededRandom } from './core/prng';
 import { SceneManager } from './core/sceneManager';
 import { LightEaterVisual, LurkerVisual, MimicVisual } from './entities/entityVisuals';
-import { FlashlightViewmodel } from './entities/flashlightViewmodel';
+import { FirstPersonRig } from './entities/firstPersonRig';
 import { LightEater } from './entities/lightEater';
 import { Lurker } from './entities/lurker';
 import { Mimic } from './entities/mimic';
 import { PlayerController } from './entities/playerController';
 import { Stalker } from './entities/stalker';
 import { StalkerVisual } from './entities/stalkerMesh';
+import { WristTablet } from './entities/wristTablet';
 import { FlareSystem } from './lighting/flareSystem';
 import { Flashlight } from './lighting/flashlight';
 import { createFlashlightGoboTexture } from './lighting/flashlightGobo';
 import { LightDebugView } from './lighting/lightDebugView';
 import type { FlashlightBeam } from './lighting/lightStateManager';
+import { createVolumetricBeamMaterial } from './lighting/volumetricBeamMaterial';
+import { REFLECTION_SKIP_LAYER } from './lighting/wetFloorReflector';
 import { ShiftGraceTimer } from './power/shiftGrace';
 import {
   clearSave,
@@ -34,6 +39,7 @@ import {
 import { evaluateShift } from './save/shiftStats';
 import { CctvOverlay } from './ui/cctvOverlay';
 import { DebugOverlay } from './ui/debugOverlay';
+import { parseShiftUrlParams, type IncidentReportData } from './ui/incidentCardExport';
 import { InteractPrompt } from './ui/interactPrompt';
 import { MenuSystem } from './ui/menuSystem';
 import { ObjectivesHud } from './ui/objectivesHud';
@@ -48,11 +54,13 @@ import { HidingSystem } from './world/hidingSystem';
 import { buildLevelScene } from './world/levelBuilder';
 import {
   createFacilityLevel,
+  peekDoor,
   syncLightingFromPower,
   toggleDoor,
   type LevelState,
 } from './world/levelData';
 import { FacilityParticleSystem } from './world/particleSystem';
+import { UvSecretsLayer } from './world/uvSecrets';
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -81,6 +89,7 @@ type TargetedInteractable =
       doorId: string;
       label: string;
       isOpen: boolean;
+      openFraction: number;
       locked?: boolean;
       requiredKeycardId?: string;
     }
@@ -103,6 +112,8 @@ function bootstrap(): void {
   let settings: GameSettings = loadSettings();
   let currentSave: SaveDataV1 | null = loadSave();
 
+  const urlShift = parseShiftUrlParams(window.location.search);
+
   const sceneManager = new SceneManager(container);
   const maxAniso = sceneManager.renderer.capabilities.getMaxAnisotropy();
   const postProcess = new PostProcessPipeline(
@@ -110,9 +121,6 @@ function bootstrap(): void {
     sceneManager.scene,
     sceneManager.camera,
   );
-  sceneManager.onResize((w, h) => {
-    postProcess.setSize(w, h);
-  });
 
   const audio = new AudioEngine();
   const inputManager = new InputManager(sceneManager.domElement);
@@ -134,12 +142,13 @@ function bootstrap(): void {
   const flareSystem = new FlareSystem(3);
   const hidingSystem = new HidingSystem();
   const catchSequence = new CatchSequence();
+  const cameraDolly = new CameraDolly();
   const menuBackdropCamera = new MenuBackdropCamera();
 
   const controlHintPill = document.createElement('div');
   controlHintPill.className = 'control-hint-pill';
   controlHintPill.textContent =
-    'Click to lock mouse • Drag to look • [G] Flare • [RMB] Strobe • [P] Pause';
+    'Click mouse-look • [Tab] Blueprint • [G] Flare • [RMB] Strobe • [U] UV • [P] Pause';
   controlHintPill.style.display = 'none';
   document.body.appendChild(controlHintPill);
 
@@ -151,11 +160,18 @@ function bootstrap(): void {
   lockerOverlay.appendChild(lockerHint);
   document.body.appendChild(lockerOverlay);
 
-  let currentNight = 1;
-  let activeSeed = 'power-cut-shift';
+  let currentNight = urlShift.night ?? 1;
+  let activeSeed = urlShift.seed ?? 'power-cut-shift';
   let level = createFacilityLevel(currentNight, activeSeed);
   let builtLevel = buildLevelScene(level, maxAniso);
   sceneManager.scene.add(builtLevel.group);
+
+  let aiDirector = new AiDirector(`${activeSeed}-night-${currentNight}`);
+
+  sceneManager.onResize((w, h) => {
+    postProcess.setSize(w, h);
+    builtLevel.wetReflector.setSize(w, h);
+  });
 
   let lightDebugView = new LightDebugView(level.navGrid);
   sceneManager.scene.add(lightDebugView.mesh);
@@ -163,8 +179,14 @@ function bootstrap(): void {
   const particles = new FacilityParticleSystem(340, 220);
   sceneManager.scene.add(particles.group);
 
-  const flashlightViewmodel = new FlashlightViewmodel();
-  sceneManager.scene.add(flashlightViewmodel.root);
+  const uvSecrets = new UvSecretsLayer();
+  sceneManager.scene.add(uvSecrets.group);
+
+  const firstPersonRig = new FirstPersonRig();
+  sceneManager.scene.add(firstPersonRig.root);
+
+  const wristTablet = new WristTablet();
+  sceneManager.scene.add(wristTablet.root);
 
   let player = new PlayerController(level.spawn, {
     headBobEnabled: !settings.reducedMotion,
@@ -196,7 +218,7 @@ function bootstrap(): void {
     lightEaterVisual.group,
   );
 
-  // Pooled 3D Emergency Chemical Flare visuals (3 non-shadow crimson lights + glowing cylinders)
+  // Pooled 3D Emergency Chemical Flare visuals
   const flarePoolVisuals: {
     group: THREE.Group;
     light: THREE.PointLight;
@@ -237,27 +259,20 @@ function bootstrap(): void {
   spotLight.castShadow = true;
   spotLight.shadow.mapSize.set(1024, 1024);
   spotLight.shadow.camera.near = 0.22;
-  spotLight.shadow.camera.far = flashlight.range;
+  spotLight.shadow.camera.far = flashlight.range + 2;
   spotLight.shadow.bias = -0.0012;
   sceneManager.scene.add(spotLight);
   sceneManager.scene.add(spotLight.target);
 
-  // Volumetric fake-godray cone anchored cleanly to the 3D flashlight lens tip!
-  const beamLength = 7.2;
-  const beamRadius = Math.tan(flashlight.halfAngleRad) * beamLength * 0.72;
-  const beamGeo = new THREE.ConeGeometry(beamRadius, beamLength, 22, 1, true);
+  // Fresnel-feathered, turbulence-animated Volumetric Scattering Cone (layer 1 -> clean reflections)
+  const beamLength = 7.4;
+  const beamRadius = Math.tan(flashlight.halfAngleRad) * beamLength * 0.74;
+  const beamGeo = new THREE.ConeGeometry(beamRadius, beamLength, 24, 1, true);
   beamGeo.translate(0, -beamLength / 2, 0);
   beamGeo.rotateX(Math.PI / 2);
-  const beamMat = new THREE.MeshBasicMaterial({
-    map: builtLevel.beamGradientTexture,
-    color: 0xfff2d2,
-    transparent: true,
-    opacity: 0.15,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
+  const beamMat = createVolumetricBeamMaterial();
   const volumetricBeam = new THREE.Mesh(beamGeo, beamMat);
+  volumetricBeam.layers.set(REFLECTION_SKIP_LAYER);
   sceneManager.scene.add(volumetricBeam);
 
   // Non-shadow IR Floodlight for active CCTV camera view
@@ -273,10 +288,30 @@ function bootstrap(): void {
 
   sceneManager.refreshLightCounts();
 
+  const syncHudVisibility = (playing: boolean): void => {
+    const inCctv = playing && cctv.isActive();
+    const inLocker = playing && hidingSystem.isHiding();
+    const inDolly = playing && cameraDolly.isActive();
+    const zeroHud = Boolean(settings.immersiveHud);
+
+    powerHud.setVisible(playing && !zeroHud && !inDolly);
+    objectivesHud.setVisible(playing && !zeroHud && !inCctv && !inDolly);
+    interactPrompt.setHudVisible(playing && !inCctv && !inLocker && !inDolly);
+    controlHintPill.style.display =
+      playing && !zeroHud && !inCctv && !inLocker && !inDolly && !inputManager.isPointerLocked()
+        ? 'block'
+        : 'none';
+    lockerOverlay.style.display = inLocker ? 'flex' : 'none';
+    if (inCctv || inLocker || inDolly || zeroHud) {
+      menu.setTutorialPrompt(null);
+    }
+  };
+
   const applySettings = (next: GameSettings): void => {
     settings = next;
     saveSettings(next);
     sceneManager.setQuality(next.quality);
+    builtLevel.wetReflector.setQuality(next.quality);
     player.sensitivity = 0.0022 * next.sensitivity;
     player.headBobEnabled = !next.reducedMotion;
     flashlight.flickerReduction = next.flickerReduction;
@@ -294,9 +329,14 @@ function bootstrap(): void {
       grain: next.quality !== 'low',
       bloom: next.quality !== 'low',
       bloomStrength: next.quality === 'high' ? 0.52 : 0.36,
+      ssao: next.quality !== 'low',
+      ssaoStrength: next.quality === 'high' ? 0.72 : 0.45,
       chromaticAberration: !next.reducedMotion,
       qualityScale: next.quality === 'high' ? 1.0 : next.quality === 'medium' ? 0.85 : 0.72,
     });
+    if (menu.screen === 'none') {
+      syncHudVisibility(true);
+    }
   };
 
   let latestInput: InputSnapshot = inputManager.consumeSnapshot(0);
@@ -327,20 +367,18 @@ function bootstrap(): void {
   let shiftBlackouts = 0;
   let shiftFreezes = 0;
   let cctvMotionDetected = false;
+  let sputteringRoomId: string | null = null;
+  let latestThreats: Vec3Like[] = [];
 
-  const syncHudVisibility = (playing: boolean): void => {
-    const inCctv = playing && cctv.isActive();
-    const inLocker = playing && hidingSystem.isHiding();
-    powerHud.setVisible(playing);
-    objectivesHud.setVisible(playing && !inCctv);
-    interactPrompt.setHudVisible(playing && !inCctv && !inLocker);
-    controlHintPill.style.display =
-      playing && !inCctv && !inLocker && !inputManager.isPointerLocked() ? 'block' : 'none';
-    lockerOverlay.style.display = inLocker ? 'flex' : 'none';
-    if (inCctv || inLocker) {
-      menu.setTutorialPrompt(null);
-    }
-  };
+  // Hold-to-Interact state (Generator Refuel 1.6s, Breaker Install 1.6s, Door Slow Peek 0.32s)
+  let holdTargetKind: 'generator' | 'breaker' | 'door' | null = null;
+  let holdTargetId = '';
+  let holdTimer = 0;
+  let doorPeekHandled = false;
+  let doorPressDoorId: string | null = null;
+
+  // Door-pounding visual rattle decay map
+  const doorPoundShake = new Map<string, number>();
 
   const loadNight = (nightNumber: number, seed = activeSeed): void => {
     currentNight = nightNumber;
@@ -352,11 +390,11 @@ function bootstrap(): void {
 
     level = createFacilityLevel(currentNight, activeSeed);
     builtLevel = buildLevelScene(level, maxAniso);
+    builtLevel.wetReflector.setQuality(settings.quality);
     sceneManager.scene.add(builtLevel.group);
-    beamMat.map = builtLevel.beamGradientTexture;
-    beamMat.needsUpdate = true;
     mimicVisual.setSharedCrateMaterial(builtLevel.crateMaterial);
 
+    aiDirector = new AiDirector(`${activeSeed}-night-${currentNight}`);
     lightDebugView = new LightDebugView(level.navGrid);
     sceneManager.scene.add(lightDebugView.mesh);
 
@@ -384,6 +422,14 @@ function bootstrap(): void {
     flareSystem.reset(3);
     hidingSystem.reset();
     catchSequence.reset();
+    cameraDolly.cancel();
+    wristTablet.setOpen(false);
+    doorPoundShake.clear();
+    holdTargetKind = null;
+    holdTimer = 0;
+    doorPressDoorId = null;
+    doorPeekHandled = false;
+    sputteringRoomId = null;
     sceneManager.camera.fov = 72;
     sceneManager.camera.updateProjectionMatrix();
     sceneManager.refreshLightCounts();
@@ -416,7 +462,7 @@ function bootstrap(): void {
         clearSave();
         currentSave = null;
         menu.setContinueNight(null, {});
-        loadNight(1);
+        loadNight(urlShift.night ?? 1, urlShift.seed ?? 'power-cut-shift');
         menu.showNone();
         syncHudVisibility(true);
         inputManager.requestPointerLock();
@@ -461,6 +507,8 @@ function bootstrap(): void {
         }
         cctv.close();
         cctvOverlay.setVisible(false);
+        cameraDolly.cancel();
+        wristTablet.setOpen(false);
         hidingSystem.reset();
         catchSequence.reset();
         menu.showMain();
@@ -485,7 +533,12 @@ function bootstrap(): void {
   lightEaterVisual.group.visible = lightEater !== null;
 
   sceneManager.domElement.addEventListener('click', () => {
-    if (menu.screen === 'none' && !cctv.isActive() && !catchSequence.isActive()) {
+    if (
+      menu.screen === 'none' &&
+      !cctv.isActive() &&
+      !catchSequence.isActive() &&
+      !cameraDolly.isActive()
+    ) {
       audio.resume();
       inputManager.requestPointerLock();
     }
@@ -496,7 +549,13 @@ function bootstrap(): void {
       wasPointerLocked = true;
       controlHintPill.style.display = 'none';
     } else {
-      if (wasPointerLocked && menu.screen === 'none' && !cctv.isActive() && !catchSequence.isActive()) {
+      if (
+        wasPointerLocked &&
+        menu.screen === 'none' &&
+        !cctv.isActive() &&
+        !catchSequence.isActive() &&
+        !cameraDolly.isActive()
+      ) {
         menu.showPause();
         syncHudVisibility(false);
       } else if (menu.screen === 'none') {
@@ -542,6 +601,7 @@ function bootstrap(): void {
         doorId: door.id,
         label: door.label,
         isOpen: door.isOpen,
+        openFraction: door.openFraction ?? (door.isOpen ? 1 : 0),
         locked: door.locked,
         requiredKeycardId: door.requiredKeycardId,
       };
@@ -615,10 +675,85 @@ function bootstrap(): void {
   let catchGlitch = 0;
   let catchDamageFlash = 0;
 
+  const openCctvWithDolly = (): void => {
+    wristTablet.setOpen(false);
+    audio.playSwitchClick();
+    if (settings.reducedMotion) {
+      cctv.open(true);
+      cctvOverlay.setVisible(true);
+      syncHudVisibility(true);
+      return;
+    }
+    const eye = player.getEyePosition();
+    const dir = player.getLookDirection();
+    const fromLook = { x: eye.x + dir.x * 3, y: eye.y + dir.y * 3, z: eye.z + dir.z * 3 };
+    const screenLook = {
+      x: level.terminal.x,
+      y: level.terminal.y + 0.05,
+      z: level.terminal.z + 0.08,
+    };
+    const closePos = {
+      x: level.terminal.x,
+      y: level.terminal.y + 0.08,
+      z: level.terminal.z + 0.44,
+    };
+    cameraDolly.start(eye, fromLook, closePos, screenLook, 0.36, () => {
+      cctv.open(true);
+      cctvOverlay.setVisible(true);
+      syncHudVisibility(true);
+    });
+    syncHudVisibility(true);
+  };
+
+  const closeCctvWithDolly = (): void => {
+    cctv.close();
+    cctvOverlay.setVisible(false);
+    audio.playSwitchClick();
+    if (settings.reducedMotion) {
+      syncHudVisibility(true);
+      return;
+    }
+    const eye = player.getEyePosition();
+    const dir = player.getLookDirection();
+    const toLook = { x: eye.x + dir.x * 3, y: eye.y + dir.y * 3, z: eye.z + dir.z * 3 };
+    const screenLook = {
+      x: level.terminal.x,
+      y: level.terminal.y + 0.05,
+      z: level.terminal.z + 0.08,
+    };
+    const closePos = {
+      x: level.terminal.x,
+      y: level.terminal.y + 0.08,
+      z: level.terminal.z + 0.44,
+    };
+    cameraDolly.start(closePos, screenLook, eye, toLook, 0.32, () => {
+      syncHudVisibility(true);
+    });
+    syncHudVisibility(true);
+  };
+
+  const buildReport = (
+    outcome: 'SURVIVED' | 'TERMINATED',
+    grade: string,
+    causeOfDeath?: string,
+  ): IncidentReportData => ({
+    outcome,
+    nightNumber: currentNight,
+    seed: activeSeed,
+    grade,
+    elapsedSeconds: shiftElapsedSeconds,
+    fuelRemainingPercent: latestPower.fuelPercent,
+    freezesTriggered: shiftFreezes,
+    blackoutsCount: shiftBlackouts,
+    causeOfDeath,
+  });
+
   const startCatch = (killer: 'stalker' | 'lurker' | 'mimic', entityPos: Vec3Like): void => {
     if (catchSequence.isActive()) return;
     cctv.close();
     cctvOverlay.setVisible(false);
+    cameraDolly.cancel();
+    wristTablet.setOpen(false);
     hidingSystem.reset();
     syncHudVisibility(false);
     audio.playCatchStinger();
@@ -636,7 +771,6 @@ function bootstrap(): void {
         audio.setMuted(muted);
       }
 
-      // Close Incident Dossier Modal with [E] or [Esc/P]
       if (menu.screen === 'memo') {
         if (latestInput.interactPressed || latestInput.pausePressed) {
           menu.showNone();
@@ -648,9 +782,7 @@ function bootstrap(): void {
 
       if (latestInput.pausePressed) {
         if (cctv.isActive()) {
-          cctv.close();
-          cctvOverlay.setVisible(false);
-          syncHudVisibility(true);
+          closeCctvWithDolly();
           return;
         }
         if (menu.screen === 'none' && !catchSequence.isActive()) {
@@ -696,7 +828,6 @@ function bootstrap(): void {
         return;
       }
 
-      // Handle 0.78s Cinematic Catch Sequence before cutting to Death Menu
       if (catchSequence.isActive()) {
         const cRes = catchSequence.update(dt, settings.reducedMotion, settings.flickerReduction);
         catchGlitch = cRes.glitch;
@@ -707,20 +838,24 @@ function bootstrap(): void {
           sceneManager.camera.fov = 72;
           sceneManager.camera.updateProjectionMatrix();
           if (document.pointerLockElement) document.exitPointerLock();
-          menu.showDeath(cRes.killer);
+          menu.showDeath(cRes.killer, buildReport('TERMINATED', 'KIA', cRes.killer));
         }
         return;
       }
       catchGlitch = 0;
       catchDamageFlash = 0;
 
-      // Active CCTV Controls (latched taps + [1-4] direct camera hotkeys!)
+      // Decay door pound rattle shake
+      for (const [dId, val] of doorPoundShake.entries()) {
+        const nextVal = Math.max(0, val - dt * 2.2);
+        if (nextVal <= 0.01) doorPoundShake.delete(dId);
+        else doorPoundShake.set(dId, nextVal);
+      }
+
+      // Active CCTV Controls
       if (cctv.isActive()) {
         if (latestInput.interactPressed) {
-          cctv.close();
-          cctvOverlay.setVisible(false);
-          audio.playSwitchClick();
-          syncHudVisibility(true);
+          closeCctvWithDolly();
         } else {
           if (latestInput.flashlightPressed) {
             cctv.toggleIrFloodlight();
@@ -738,8 +873,8 @@ function bootstrap(): void {
           }
         }
         interactPrompt.setPrompt(null);
+        interactPrompt.setHoldProgress(null);
       } else if (hidingSystem.isHiding()) {
-        // Inside Maintenance Locker: [E] exits, [Shift] holds breath
         const canHold = latestInput.sprint && !player.isExhausted;
         hidingSystem.setHoldingBreath(canHold);
         if (canHold) {
@@ -752,7 +887,12 @@ function bootstrap(): void {
           subtitles.push('[Exited Maintenance Locker]', 1.4);
           syncHudVisibility(true);
         }
-      } else {
+        interactPrompt.setHoldProgress(null);
+      } else if (!cameraDolly.isActive()) {
+        if (latestInput.tabletTogglePressed) {
+          wristTablet.toggle();
+          audio.playSwitchClick();
+        }
         if (latestInput.flashlightPressed) {
           flashlight.toggle();
           audio.playSwitchClick();
@@ -770,6 +910,7 @@ function bootstrap(): void {
         if (latestInput.flarePressed) {
           const thrown = flareSystem.throwFlare(player.getEyePosition(), player.getLookDirection());
           if (thrown) {
+            firstPersonRig.triggerFlareThrow();
             audio.playFlareIgnite({ x: thrown.x, y: thrown.y, z: thrown.z });
             noiseSystem.emit({ x: thrown.x, y: thrown.y, z: thrown.z }, 9.5, 'flare', 0.85, 3.2);
             subtitles.push(`[Emergency Flare lit (${flareSystem.flaresRemaining} left)]`, 1.8);
@@ -801,7 +942,7 @@ function bootstrap(): void {
       simTime += dt;
       shiftElapsedSeconds += dt;
       const prevFeet = player.getFeetPosition();
-      if (!cctv.isActive() && !hidingSystem.isHiding()) {
+      if (!cctv.isActive() && !hidingSystem.isHiding() && !cameraDolly.isActive()) {
         player.update(dt, latestInput, level.colliders);
       }
       const postFeet = player.getFeetPosition();
@@ -830,9 +971,34 @@ function bootstrap(): void {
         flashlight.recharge(18 * dt);
       }
 
+      // Contextual Interactions + Hold-to-Refuel / Hold-to-Install / Amnesia Slow Door Peek
       const objSnap = level.objectives.getSnapshot();
       const targeted =
-        cctv.isActive() || hidingSystem.isHiding() ? null : getTargetedInteractable();
+        cctv.isActive() || hidingSystem.isHiding() || cameraDolly.isActive()
+          ? null
+          : getTargetedInteractable();
+      const interactHeld = Boolean(latestInput.interactHeld);
+
+      if (!interactHeld && doorPressDoorId) {
+        // Released E quickly -> execute standard full door open/close toggle!
+        if (!doorPeekHandled) {
+          graceTimer.cancel();
+          const res = toggleDoor(level, doorPressDoorId);
+          if (res.door) {
+            if (res.unlockedNow) firstPersonRig.triggerKeycardSwipe();
+            audio.playDoorClunk(res.door.isOpen);
+            noiseSystem.emit({ x: res.door.x, y: 1, z: res.door.z }, 11.0, 'door', 1.0, 4.0);
+            subtitles.push(`[Door ${res.door.isOpen ? 'opened' : 'closed'}]`, 1.4);
+            tutInteracted = true;
+          }
+        }
+        doorPressDoorId = null;
+        doorPeekHandled = false;
+      }
+
+      let activeHoldProgress: number | null = null;
+      let activeHoldKindForRig: 'refuel' | 'breaker' | null = null;
+
       if (targeted) {
         if (targeted.kind === 'door') {
           if (
@@ -843,16 +1009,52 @@ function bootstrap(): void {
             interactPrompt.setPrompt(
               `LOCKED — Requires ${targeted.requiredKeycardId === 'key_lab' ? 'Lab Keycard' : 'Generator Keycard'}`,
             );
-          } else {
-            interactPrompt.setPrompt(`[E] ${targeted.isOpen ? 'Close' : 'Open'} ${targeted.label}`);
+          } else if (targeted.isOpen) {
+            interactPrompt.setPrompt(`[E] Close ${targeted.label}`);
             if (latestInput.interactPressed) {
               graceTimer.cancel();
               const res = toggleDoor(level, targeted.doorId);
               if (res.door) {
-                audio.playDoorClunk(res.door.isOpen);
+                audio.playDoorClunk(false);
                 noiseSystem.emit({ x: res.door.x, y: 1, z: res.door.z }, 11.0, 'door', 1.0, 4.0);
-                subtitles.push(`[Door ${res.door.isOpen ? 'opened' : 'closed'}]`, 1.4);
+                subtitles.push('[Door closed]', 1.4);
                 tutInteracted = true;
+              }
+            }
+          } else {
+            const isPeeked = targeted.openFraction > 0.1;
+            interactPrompt.setPrompt(
+              isPeeked
+                ? `[Tap E] Open ${targeted.label}  |  [Hold E] Close Peek`
+                : `[Tap E] Open ${targeted.label}  |  [Hold E] Peek Silently`,
+            );
+            if (latestInput.interactPressed) {
+              doorPressDoorId = targeted.doorId;
+              doorPeekHandled = false;
+              holdTargetKind = 'door';
+              holdTargetId = targeted.doorId;
+              holdTimer = 0;
+            } else if (
+              interactHeld &&
+              doorPressDoorId === targeted.doorId &&
+              !doorPeekHandled
+            ) {
+              holdTimer += dt;
+              activeHoldProgress = Math.min(1, holdTimer / 0.34);
+              if (holdTimer >= 0.34) {
+                graceTimer.cancel();
+                const res = peekDoor(level, targeted.doorId);
+                if (res.door) {
+                  audio.playLockerDoor(res.peeked);
+                  noiseSystem.emit({ x: res.door.x, y: 1, z: res.door.z }, 2.2, 'door', 0.25, 1.5);
+                  subtitles.push(
+                    res.peeked ? '[Door cracked open silently]' : '[Door eased shut]',
+                    1.5,
+                  );
+                  tutInteracted = true;
+                }
+                doorPeekHandled = true;
+                holdTimer = 0;
               }
             }
           }
@@ -872,10 +1074,7 @@ function bootstrap(): void {
           } else if (targeted.isOn) {
             interactPrompt.setPrompt(`[E] Open CCTV Monitor  |  [Q] Power OFF (280W)`);
             if (latestInput.interactPressed) {
-              cctv.open(true);
-              cctvOverlay.setVisible(true);
-              audio.playSwitchClick();
-              syncHudVisibility(true);
+              openCctvWithDolly();
               tutInteracted = true;
             } else if (latestInput.altInteractPressed) {
               level.powerGrid.setConsumerRequested(targeted.terminalId, false);
@@ -905,6 +1104,7 @@ function bootstrap(): void {
           if (latestInput.interactPressed) {
             const lk = FACILITY_LOCKERS.find((l) => l.id === targeted.lockerId);
             if (lk) {
+              wristTablet.setOpen(false);
               hidingSystem.enter(lk, postFeet);
               audio.playLockerDoor(true);
               subtitles.push('[Hidden in Maintenance Locker]', 1.6);
@@ -926,14 +1126,27 @@ function bootstrap(): void {
             }
           }
         } else if (targeted.kind === 'generator') {
-          interactPrompt.setPrompt(`[E] Refuel ${targeted.label} (+30%)`);
-          if (latestInput.interactPressed) {
-            level.powerGrid.refuel(30);
-            audio.playPickupChime();
-            particles.emitSparks({ x: 11.4, y: 1.4, z: -6.0 }, 16);
-            noiseSystem.emit({ x: 12.2, y: 1, z: -6.0 }, 13.0, 'generator', 1.1, 4.5);
-            subtitles.push('[Generator refueled (+30%)]', 1.6);
-            tutInteracted = true;
+          interactPrompt.setPrompt(`[Hold E] Refuel ${targeted.label} (+30%)`);
+          if (interactHeld) {
+            if (holdTargetKind !== 'generator') {
+              holdTargetKind = 'generator';
+              holdTargetId = 'gen';
+              holdTimer = 0;
+            }
+            holdTimer += dt;
+            activeHoldProgress = Math.min(1, holdTimer / 1.6);
+            activeHoldKindForRig = 'refuel';
+            if (holdTimer >= 1.6) {
+              holdTimer = 0;
+              level.powerGrid.refuel(30);
+              audio.playPickupChime();
+              particles.emitSparks({ x: 11.4, y: 1.4, z: -6.0 }, 16);
+              noiseSystem.emit({ x: 12.2, y: 1, z: -6.0 }, 13.0, 'generator', 1.1, 4.5);
+              subtitles.push('[Generator refueled (+30%)]', 1.6);
+              tutInteracted = true;
+            }
+          } else {
+            holdTimer = 0;
           }
         } else if (targeted.kind === 'pickup') {
           interactPrompt.setPrompt(`[E] Pick up ${targeted.label}`);
@@ -941,6 +1154,10 @@ function bootstrap(): void {
             const picked = level.objectives.collectItem(targeted.itemId);
             if (picked?.kind === 'battery') {
               flashlight.recharge(35);
+            } else if (picked?.kind === 'keycard') {
+              firstPersonRig.triggerKeycardSwipe();
+            } else if (picked?.kind === 'fuse') {
+              firstPersonRig.triggerFuseAction();
             }
             audio.playPickupChime();
             subtitles.push(`[Collected ${targeted.label}]`, 1.8);
@@ -952,22 +1169,36 @@ function bootstrap(): void {
             interactPrompt.setPrompt(`Main Breaker Restored — Head to Exit Airlock!`);
           } else if (bSnap.carriedFuses > 0) {
             interactPrompt.setPrompt(
-              `[E] Install Fuse(s) (${bSnap.installedFuses}/${bSnap.requiredFuses})`,
+              `[Hold E] Install Fuse (${bSnap.installedFuses}/${bSnap.requiredFuses})`,
             );
-            if (latestInput.interactPressed) {
-              level.objectives.insertFusesIntoBreaker();
-              audio.playPickupChime();
-              particles.emitSparks(
-                {
-                  x: level.objectives.breaker.x,
-                  y: level.objectives.breaker.y + 0.1,
-                  z: level.objectives.breaker.z - 0.15,
-                },
-                24,
-              );
-              noiseSystem.emit(level.objectives.breaker, 13.5, 'breaker', 1.2, 5.0);
-              subtitles.push('[Fuse installed in Main Breaker]', 1.8);
-              tutInteracted = true;
+            if (interactHeld) {
+              if (holdTargetKind !== 'breaker') {
+                holdTargetKind = 'breaker';
+                holdTargetId = 'breaker';
+                holdTimer = 0;
+              }
+              holdTimer += dt;
+              activeHoldProgress = Math.min(1, holdTimer / 1.6);
+              activeHoldKindForRig = 'breaker';
+              if (holdTimer >= 1.6) {
+                holdTimer = 0;
+                level.objectives.insertFusesIntoBreaker();
+                firstPersonRig.triggerFuseAction();
+                audio.playPickupChime();
+                particles.emitSparks(
+                  {
+                    x: level.objectives.breaker.x,
+                    y: level.objectives.breaker.y + 0.1,
+                    z: level.objectives.breaker.z - 0.15,
+                  },
+                  24,
+                );
+                noiseSystem.emit(level.objectives.breaker, 13.5, 'breaker', 1.2, 5.0);
+                subtitles.push('[Fuse installed in Main Breaker]', 1.8);
+                tutInteracted = true;
+              }
+            } else {
+              holdTimer = 0;
             }
           } else {
             interactPrompt.setPrompt(
@@ -987,7 +1218,15 @@ function bootstrap(): void {
         }
       } else {
         interactPrompt.setPrompt(null);
+        holdTargetKind = null;
+        holdTargetId = '';
+        holdTimer = 0;
       }
+
+      if (holdTargetId === '' && holdTargetKind !== null) {
+        holdTargetKind = null;
+      }
+      interactPrompt.setHoldProgress(activeHoldProgress);
 
       latestPower = level.powerGrid.update(graceTimer.isActive() ? 0 : dt);
       syncLightingFromPower(level);
@@ -1016,6 +1255,13 @@ function bootstrap(): void {
       prevBlackout = latestPower.isBlackout;
       prevEvent = latestPower.activeEvent;
 
+      // 2-Brain AI Director pacing & eerie micro-scares
+      const directorTick = aiDirector.update(dt, currentTension, latestPower.isBlackout);
+      sputteringRoomId = settings.flickerReduction ? null : directorTick.sputteringRoomId;
+      if (directorTick.microScare && directorTick.microScare.kind !== 'light_sputter') {
+        audio.playMicroScare(directorTick.microScare.kind, directorTick.microScare.position);
+      }
+
       const beam = getCurrentFlashlightBeam();
       const cctvIrBeam = cctv.getActiveIrBeam();
       const flareZones = flareSystem.getLightZones();
@@ -1030,6 +1276,8 @@ function bootstrap(): void {
         pointLights: flareZones,
         noiseTarget: sNoise,
         playerHidden: isHidden,
+        doors: level.doors,
+        speedMultiplier: directorTick.stalkerSpeedMultiplier,
       });
       lurker?.update(dt, postFeet, level.navGrid, level.lightState, beam, cctvIrBeam, {
         pointLights: flareZones,
@@ -1067,6 +1315,19 @@ function bootstrap(): void {
           subtitles.push('[Stalker frozen in light]', 1.6);
           tutFroze = true;
         }
+        // Door-Pounding impact feedback (shake + lock sparks + fuel drain + occluded steel bang!)
+        if (sSnap.justPoundedDoorId) {
+          const poundedDoor = level.doors.find((d) => d.id === sSnap.justPoundedDoorId);
+          if (poundedDoor) {
+            doorPoundShake.set(poundedDoor.id, 1.0);
+            const doorPos = { x: poundedDoor.x, y: 1.4, z: poundedDoor.z };
+            const occ = computeAudioOcclusion(eye, doorPos, level.colliders);
+            audio.playDoorPound(doorPos, occ);
+            particles.emitSparks(doorPos, 18);
+            level.powerGrid.drainFuel(0.8);
+            subtitles.push(`[BANG! Something is pounding ${poundedDoor.label}!]`, 2.0);
+          }
+        }
         prevStalkerState = sSnap.state;
       }
       if (lSnap) {
@@ -1098,8 +1359,8 @@ function bootstrap(): void {
           particles.emitSparks({ x: eSnap.x, y: 2.8, z: eSnap.z }, 5);
         }
       }
+      latestThreats = threats;
 
-      // Check CCTV motion detection (is any threat in active CCTV room?)
       cctvMotionDetected = false;
       if (cctv.isActive()) {
         const activeCam = cctv.getCurrentCamera();
@@ -1150,7 +1411,12 @@ function bootstrap(): void {
         );
         writeSave(currentSave);
         menu.setContinueNight(currentSave.currentNight, currentSave.bestGrades);
-        menu.showVictory(currentNight, currentNight >= 4, evaluation.summary);
+        menu.showVictory(
+          currentNight,
+          currentNight >= 4,
+          evaluation.summary,
+          buildReport('SURVIVED', evaluation.grade),
+        );
         return;
       }
 
@@ -1215,7 +1481,9 @@ function bootstrap(): void {
         frozeEntity: tutFroze,
       });
       menu.setTutorialPrompt(
-        cctv.isActive() || hidingSystem.isHiding() ? null : tutorial.getCurrentPrompt(),
+        cctv.isActive() || hidingSystem.isHiding() || settings.immersiveHud
+          ? null
+          : tutorial.getCurrentPrompt(),
       );
       subtitles.update(dt);
 
@@ -1231,6 +1499,8 @@ function bootstrap(): void {
         maxRoomShadowLights: sceneManager.maxRoomShadowLights,
         powerSnapshot: latestPower,
         isBlackout: latestPower.isBlackout,
+        doorPoundShake,
+        roomLightFlickerRoomId: sputteringRoomId,
         onShadowConfigChanged: () => {
           sceneManager.refreshLightCounts();
         },
@@ -1254,9 +1524,32 @@ function bootstrap(): void {
         hiding: isHidden,
       });
       objectivesHud.update(level.objectives.getSnapshot(), level.night);
+
+      // Update UV fluorescent wall messages (revealed by UV hold [U] or Strobe Burst!)
+      const uvBeamActive =
+        flashlight.isOn && (Boolean(latestInput.uvHeld) || flashlight.isStrobeActive);
+      uvSecrets.update(dt, eye, lookDir, uvBeamActive);
+
+      // Keep rig informed of continuous hold-action animation
+      if (activeHoldKindForRig) {
+        firstPersonRig.update(0, visualTime, sceneManager.camera, {
+          visible: true,
+          flashlightOn: flashlight.isOn,
+          intensity: flashlight.intensity,
+          batteryPercent: flashlight.batteryPercent,
+          strobeActive: flashlight.isStrobeActive,
+          uvActive: Boolean(latestInput.uvHeld),
+          moveSpeed: playerMoveSpeed,
+          crouching: player.crouching,
+          reducedMotion: settings.reducedMotion,
+          holdActionKind: activeHoldKindForRig,
+          holdActionProgress: activeHoldProgress ?? 0,
+        });
+      }
     },
     onRender: (alpha: number, frameDt: number) => {
-      visualTime += Math.min(0.05, frameDt);
+      const clampedDt = Math.min(0.05, frameDt);
+      visualTime += clampedDt;
 
       const effectiveDim = settings.flickerReduction
         ? latestPower.isBlackout
@@ -1272,7 +1565,7 @@ function bootstrap(): void {
           settings.reducedMotion,
           settings.flickerReduction,
         );
-        builtLevel.update(Math.min(0.05, frameDt), backdrop.corridorDimFactor, visualTime, {
+        builtLevel.update(clampedDt, backdrop.corridorDimFactor, visualTime, {
           viewerPos: { x: 0, y: 1.5, z: -1 },
           maxRoomShadowLights: sceneManager.maxRoomShadowLights,
           powerSnapshot: latestPower,
@@ -1284,11 +1577,12 @@ function bootstrap(): void {
         volumetricBeam.visible = false;
         cctvIrLight.intensity = 0;
         catchRimLight.intensity = 0;
-        flashlightViewmodel.root.visible = false;
+        firstPersonRig.root.visible = false;
+        wristTablet.root.visible = false;
 
         if (backdrop.stalkerCameo) {
           stalkerVisual.group.visible = true;
-          stalkerVisual.sync(backdrop.stalkerCameo, visualTime);
+          stalkerVisual.sync(backdrop.stalkerCameo, visualTime, sceneManager.camera.position);
         } else {
           stalkerVisual.group.visible = false;
         }
@@ -1297,12 +1591,20 @@ function bootstrap(): void {
         lightEaterVisual.group.visible = false;
 
         particles.update(
-          Math.min(0.05, frameDt),
+          clampedDt,
           visualTime,
           sceneManager.camera.position,
           { x: -0.3, y: -0.1, z: -0.95 },
           0,
           true,
+          backdrop.corridorDimFactor,
+        );
+
+        builtLevel.wetReflector.updateReflection(
+          sceneManager.renderer,
+          sceneManager.scene,
+          sceneManager.camera,
+          visualTime,
           backdrop.corridorDimFactor,
         );
 
@@ -1320,13 +1622,14 @@ function bootstrap(): void {
         return;
       }
 
-      // Restore normal entity visibility when leaving Main Menu
+      // Restore normal entity visibility
       stalkerVisual.group.visible = stalker !== null;
       lurkerVisual.group.visible = lurker !== null;
       mimicVisual.group.visible = mimic !== null;
       lightEaterVisual.group.visible = lightEater !== null;
 
       const pose = player.getInterpolatedPose(alpha);
+      const uvHeld = Boolean(latestInput.uvHeld);
 
       if (catchSequence.isActive()) {
         const cState = catchSequence.update(0, settings.reducedMotion, settings.flickerReduction);
@@ -1350,13 +1653,24 @@ function bootstrap(): void {
         );
         catchRimLight.intensity = settings.flickerReduction ? 6 : 14;
         volumetricBeam.visible = false;
-        flashlightViewmodel.root.visible = false;
+        firstPersonRig.root.visible = false;
+        wristTablet.root.visible = false;
+      } else if (cameraDolly.isActive()) {
+        const dPose = cameraDolly.update(clampedDt);
+        sceneManager.camera.position.set(dPose.position.x, dPose.position.y, dPose.position.z);
+        sceneManager.camera.lookAt(dPose.lookAt.x, dPose.lookAt.y, dPose.lookAt.z);
+        volumetricBeam.visible = false;
+        firstPersonRig.root.visible = false;
+        wristTablet.root.visible = false;
+        spotLight.intensity = 0;
+        catchRimLight.intensity = 0;
       } else if (cctv.isActive()) {
         const cam = cctv.getCurrentCamera();
         sceneManager.camera.position.set(cam.position.x, cam.position.y, cam.position.z);
         sceneManager.camera.lookAt(cam.lookAt.x, cam.lookAt.y, cam.lookAt.z);
         volumetricBeam.visible = false;
-        flashlightViewmodel.root.visible = false;
+        firstPersonRig.root.visible = false;
+        wristTablet.root.visible = false;
         spotLight.intensity = 0;
         catchRimLight.intensity = 0;
 
@@ -1373,7 +1687,8 @@ function bootstrap(): void {
         sceneManager.camera.rotation.set(0, hState.cameraYaw, 0, 'YXZ');
         spotLight.intensity = 0;
         volumetricBeam.visible = false;
-        flashlightViewmodel.root.visible = false;
+        firstPersonRig.root.visible = false;
+        wristTablet.root.visible = false;
         cctvIrLight.intensity = 0;
         catchRimLight.intensity = 0;
       } else {
@@ -1382,18 +1697,47 @@ function bootstrap(): void {
         catchRimLight.intensity = 0;
         cctvIrLight.intensity = 0;
 
-        flashlightViewmodel.update(Math.min(0.05, frameDt), visualTime, sceneManager.camera, {
+        firstPersonRig.update(clampedDt, visualTime, sceneManager.camera, {
           visible: menu.screen === 'none',
           flashlightOn: flashlight.isOn,
           intensity: flashlight.intensity,
           batteryPercent: flashlight.batteryPercent,
           strobeActive: flashlight.isStrobeActive,
+          uvActive: uvHeld,
           moveSpeed: playerMoveSpeed,
           crouching: player.crouching,
           reducedMotion: settings.reducedMotion,
+          holdActionKind:
+            holdTargetKind === 'generator'
+              ? 'refuel'
+              : holdTargetKind === 'breaker'
+                ? 'breaker'
+                : null,
+          holdActionProgress: holdTimer > 0 ? Math.min(1, holdTimer / 1.6) : 0,
         });
 
-        const anchor = flashlightViewmodel.getBeamAnchor();
+        // Update 3D Wrist Blueprint Tablet ([Tab])
+        const motionBlips: Vec3Like[] = [
+          ...noiseSystem.getActiveEvents().map((e) => ({ x: e.x, y: e.y, z: e.z })),
+          ...latestThreats.filter((t) => Math.hypot(t.x - pose.x, t.z - pose.z) < 11),
+        ];
+        wristTablet.update(
+          clampedDt,
+          sceneManager.camera,
+          {
+            level,
+            playerPos: player.getFeetPosition(),
+            playerYaw: pose.yaw,
+            power: latestPower,
+            flaresRemaining: flareSystem.flaresRemaining,
+            batteryPercent: flashlight.batteryPercent,
+            motionBlips,
+            elapsedTime: visualTime,
+          },
+          menu.screen === 'none',
+        );
+
+        const anchor = firstPersonRig.getBeamAnchor();
         const cosPitch = Math.cos(pose.pitch);
         const lookX = -Math.sin(pose.yaw) * cosPitch;
         const lookY = Math.sin(pose.pitch);
@@ -1406,14 +1750,27 @@ function bootstrap(): void {
           pose.z + lookZ * 5.0,
         );
         spotLight.target.updateMatrixWorld();
-        spotLight.color.setHex(flashlight.isStrobeActive ? 0xdff8ff : 0xfff5df);
-        spotLight.intensity = flashlight.isOn ? 44 * flashlight.intensity : 0;
+
+        const lightHex = uvHeld ? 0xa855f7 : flashlight.isStrobeActive ? 0xdff8ff : 0xfff5df;
+        spotLight.color.setHex(lightHex);
+        spotLight.intensity = flashlight.isOn
+          ? (uvHeld ? 26 : 44) * flashlight.intensity
+          : 0;
 
         volumetricBeam.visible = flashlight.isOn && flashlight.intensity > 0.1;
         if (volumetricBeam.visible) {
           volumetricBeam.position.copy(anchor.position);
           volumetricBeam.lookAt(spotLight.target.position);
-          beamMat.opacity = (flashlight.isStrobeActive ? 0.28 : 0.15) * Math.min(1.5, flashlight.intensity);
+          const uColor = beamMat.uniforms['uColor'];
+          const uOp = beamMat.uniforms['uOpacity'];
+          const uTime = beamMat.uniforms['uTime'];
+          if (uColor) (uColor.value as THREE.Color).setHex(lightHex);
+          if (uOp) {
+            uOp.value =
+              (flashlight.isStrobeActive ? 0.3 : uvHeld ? 0.22 : 0.16) *
+              Math.min(1.5, flashlight.intensity);
+          }
+          if (uTime) uTime.value = visualTime;
         }
       }
 
@@ -1444,10 +1801,9 @@ function bootstrap(): void {
         }
       }
 
-      // Sync atmospheric dust motes & burst particles
       const beam = getCurrentFlashlightBeam();
       particles.update(
-        Math.min(0.05, frameDt),
+        clampedDt,
         visualTime,
         beam.origin,
         beam.direction,
@@ -1457,10 +1813,23 @@ function bootstrap(): void {
       );
 
       const stalkerSnap = stalker?.getSnapshot(alpha);
-      if (stalkerSnap) stalkerVisual.sync(stalkerSnap, simTime);
+      if (stalkerSnap) {
+        stalkerVisual.sync(stalkerSnap, simTime, sceneManager.camera.position);
+      }
       if (lurker) lurkerVisual.sync(lurker.getSnapshot(alpha), simTime);
       if (mimic) mimicVisual.sync(mimic.getSnapshot(alpha), simTime);
       if (lightEater) lightEaterVisual.sync(lightEater.getSnapshot(alpha), simTime);
+
+      // Update Live Half-Res Wet Floor Planar Reflections before HDR main pass
+      if (!cctv.isActive()) {
+        builtLevel.wetReflector.updateReflection(
+          sceneManager.renderer,
+          sceneManager.scene,
+          sceneManager.camera,
+          visualTime,
+          effectiveDim,
+        );
+      }
 
       postProcess.render(
         visualTime,
@@ -1503,7 +1872,7 @@ function bootstrap(): void {
         lightDebugOn: lightDebugView.isVisible(),
         stalkerState: stalkerSnap?.state,
         stalkerDist,
-        entitiesSummary: `Night:${currentNight} | L:${lurker?.getSnapshot().state ?? 'off'} | M:${mimic?.getSnapshot().state ?? 'off'} | E:${lightEater?.getSnapshot().state ?? 'off'}`,
+        entitiesSummary: `N${currentNight} | Dir:${aiDirector.getPhase()} | L:${lurker?.getSnapshot().state ?? 'off'} | M:${mimic?.getSnapshot().state ?? 'off'}`,
         tension: currentTension,
         postFxOn: postProcess.isEnabled(),
       });
@@ -1525,8 +1894,12 @@ function bootstrap(): void {
     audio.dispose();
     postProcess.dispose();
     goboTexture.dispose();
+    beamMat.dispose();
+    beamGeo.dispose();
     particles.dispose();
-    flashlightViewmodel.dispose();
+    uvSecrets.dispose();
+    firstPersonRig.dispose();
+    wristTablet.dispose();
     lightDebugView.dispose();
     stalkerVisual.dispose();
     lurkerVisual.dispose();
