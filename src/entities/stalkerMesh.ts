@@ -189,9 +189,25 @@ export class StalkerVisual {
     this.bodyGroup.add(this.headGroup);
   }
 
-  sync(snapshot: StalkerSnapshot, elapsedTime: number): void {
+  sync(
+    snapshot: StalkerSnapshot,
+    elapsedTime: number,
+    playerEyePos?: { x: number; y: number; z: number },
+  ): void {
     this.group.position.set(snapshot.x, snapshot.y, snapshot.z);
     this.group.rotation.y = snapshot.yaw;
+
+    // Subtle unnerving head tracking toward the player's eyes when hunting or frozen
+    let trackYaw = 0;
+    if (playerEyePos && (snapshot.state === 'hunt' || snapshot.state === 'frozen')) {
+      const dx = playerEyePos.x - snapshot.x;
+      const dz = playerEyePos.z - snapshot.z;
+      const worldYawToPlayer = Math.atan2(-dx, -dz);
+      let rel = ((worldYawToPlayer - snapshot.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+      if (rel < -Math.PI) rel += Math.PI * 2;
+      trackYaw = Math.max(-0.85, Math.min(0.85, rel));
+    }
+    this.headGroup.rotation.y = trackYaw;
 
     if (snapshot.state === 'frozen') {
       const jitterX = Math.sin(snapshot.frozenStutterPhase) * 0.024;
