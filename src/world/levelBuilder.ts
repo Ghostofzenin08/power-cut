@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { selectShadowRooms } from '../lighting/shadowPool';
+import { WetFloorReflector, type WetFloorZoneDef } from '../lighting/wetFloorReflector';
 import type { PowerSnapshot } from '../power/powerGrid';
 import { buildArchitecturalKit } from './architecturalKit';
 import type { Vec3Like } from './collision';
@@ -17,6 +18,8 @@ interface DoorVisual {
   pivot: THREE.Group;
   mesh: THREE.Mesh;
   currentAngle: number;
+  baseX: number;
+  baseZ: number;
 }
 
 interface RoomLightVisual {
@@ -45,6 +48,8 @@ export interface LevelUpdateContext {
   powerSnapshot?: PowerSnapshot;
   isBlackout?: boolean;
   onShadowConfigChanged?: () => void;
+  doorPoundShake?: ReadonlyMap<string, number>;
+  roomLightFlickerRoomId?: string | null;
 }
 
 export interface BuiltLevel {
@@ -52,6 +57,7 @@ export interface BuiltLevel {
   interactableMeshes: THREE.Object3D[];
   beamGradientTexture: THREE.Texture;
   crateMaterial: THREE.MeshStandardMaterial;
+  wetReflector: WetFloorReflector;
   update: (
     dt: number,
     dimFactor?: number,
@@ -263,14 +269,20 @@ export function buildLevelScene(level: LevelState, maxAnisotropy = 8): BuiltLeve
     group.add(switchGroup);
   }
 
-  // Build each room's biome floor (with world-scaled UVs), coffered ceiling, industrial light housing & fixture
+  // Build each room's biome floor, coffered ceiling, batched light housings & batched ceiling vents!
   const fixHousingGeo = new THREE.BoxGeometry(1.18, 0.08, 0.42);
   const fixTubeGeo = new THREE.BoxGeometry(1.04, 0.045, 0.24);
   const ventFrameGeo = new THREE.BoxGeometry(0.76, 0.05, 0.76);
   const ventSlatGeo = new THREE.BoxGeometry(0.66, 0.02, 0.08);
   geometries.push(fixHousingGeo, fixTubeGeo, ventFrameGeo, ventSlatGeo);
 
-  level.rooms.forEach((room) => {
+  const roomCount = level.rooms.length;
+  const fixHousingInst = new THREE.InstancedMesh(fixHousingGeo, darkMetalMat, roomCount);
+  const ventFrameInst = new THREE.InstancedMesh(ventFrameGeo, darkMetalMat, roomCount);
+  const ventSlatInst = new THREE.InstancedMesh(ventSlatGeo, handleMat, roomCount * 5);
+  const batchDummy = new THREE.Object3D();
+
+  level.rooms.forEach((room, rIdx) => {
     const biomeId = (room.id in textures.biomes ? room.id : 'main_corridor') as RoomBiomeId;
     const w = room.maxX - room.minX;
     const d = room.maxZ - room.minZ;
@@ -303,7 +315,7 @@ export function buildLevelScene(level: LevelState, maxAnisotropy = 8): BuiltLeve
     ceil.position.set(cx, room.height, cz);
     group.add(ceil);
 
-    // Recessed caged fluorescent light housing + HDR emissive diffuser tube
+    // Recessed caged fluorescent light housing (batched) + HDR emissive diffuser tube
     const fixMat = new THREE.MeshStandardMaterial({
       color: room.lightColor,
       emissive: room.lightColor,
@@ -311,22 +323,31 @@ export function buildLevelScene(level: LevelState, maxAnisotropy = 8): BuiltLeve
     });
     materials.push(fixMat);
 
-    const fixHousing = new THREE.Mesh(fixHousingGeo, darkMetalMat);
-    fixHousing.position.set(room.lightPosition.x, room.height - 0.04, room.lightPosition.z);
+    batchDummy.position.set(room.lightPosition.x, room.height - 0.04, room.lightPosition.z);
+    batchDummy.rotation.set(0, 0, 0);
+    batchDummy.scale.set(1, 1, 1);
+    batchDummy.updateMatrix();
+    fixHousingInst.setMatrixAt(rIdx, batchDummy.matrix);
+
     const fixture = new THREE.Mesh(fixTubeGeo, fixMat);
     fixture.position.set(room.lightPosition.x, room.height - 0.075, room.lightPosition.z);
+    group.add(fixture);
 
-    // Multi-slat ceiling vent grate
-    const ventGroup = new THREE.Group();
-    ventGroup.position.set(room.lightPosition.x + 1.4, room.height - 0.025, room.lightPosition.z - 1.1);
-    ventGroup.add(new THREE.Mesh(ventFrameGeo, darkMetalMat));
+    // Batched ceiling vent frame + 5 slats
+    const vx = room.lightPosition.x + 1.4;
+    const vy = room.height - 0.025;
+    const vz = room.lightPosition.z - 1.1;
+    batchDummy.position.set(vx, vy, vz);
+    batchDummy.rotation.set(0, 0, 0);
+    batchDummy.updateMatrix();
+    ventFrameInst.setMatrixAt(rIdx, batchDummy.matrix);
+
     for (let s = -2; s <= 2; s++) {
-      const slat = new THREE.Mesh(ventSlatGeo, handleMat);
-      slat.position.set(0, -0.02, s * 0.12);
-      slat.rotation.x = 0.35;
-      ventGroup.add(slat);
+      batchDummy.position.set(vx, vy - 0.02, vz + s * 0.12);
+      batchDummy.rotation.set(0.35, 0, 0);
+      batchDummy.updateMatrix();
+      ventSlatInst.setMatrixAt(rIdx * 5 + (s + 2), batchDummy.matrix);
     }
-    group.add(fixHousing, fixture, ventGroup);
 
     const pointLight = new THREE.PointLight(room.lightColor, 16, 14.5, 1.75);
     pointLight.position.set(room.lightPosition.x, room.lightPosition.y - 0.15, room.lightPosition.z);
@@ -345,6 +366,7 @@ export function buildLevelScene(level: LevelState, maxAnisotropy = 8): BuiltLeve
       toggleLever: toggleByRoom.get(room.id) ?? null,
     });
   });
+  group.add(fixHousingInst, ventFrameInst, ventSlatInst);
 
   // Build walls (with world-scaled UVs & Security Office Armored Observation Window) + Props
   for (const box of level.boxes) {
@@ -633,6 +655,8 @@ export function buildLevelScene(level: LevelState, maxAnisotropy = 8): BuiltLeve
       pivot,
       mesh,
       currentAngle: door.isOpen ? Math.PI * 0.48 : 0,
+      baseX: pivot.position.x,
+      baseZ: pivot.position.z,
     });
   }
 
@@ -847,10 +871,43 @@ export function buildLevelScene(level: LevelState, maxAnisotropy = 8): BuiltLeve
   group.add(exitMesh, exitWheel, exitLed);
   interactableMeshes.push(exitMesh);
 
-  // Mount Phase 3 Modular Architectural Kit (pilasters, pipes, doorframes, servers, generator, pods, lockers)
+  // Mount Phase 3 Modular Architectural Kit (heavily instanced!)
   const archKit = buildArchitecturalKit(level, textures.decals);
   group.add(archKit.group);
   interactableMeshes.push(...archKit.lockerInteractables);
+
+  // Mount v3.0 Live Roughness-Masked Wet Floor Planar Reflections over Main Corridor & Generator Bay
+  const wetZones: WetFloorZoneDef[] = [];
+  const corrRoom = level.rooms.find((r) => r.id === 'main_corridor');
+  if (corrRoom) {
+    wetZones.push({
+      minX: corrRoom.minX,
+      maxX: corrRoom.maxX,
+      minZ: corrRoom.minZ,
+      maxZ: corrRoom.maxZ,
+      roughnessMap: textures.biomes.main_corridor.floorRoughness,
+      normalMap: textures.biomes.main_corridor.floorNormal,
+      tint: 0xdbeafe,
+      maxOpacity: 0.78,
+    });
+  }
+  const genRoom = level.rooms.find((r) => r.id === 'generator_bay');
+  if (genRoom) {
+    wetZones.push({
+      minX: genRoom.minX,
+      maxX: genRoom.maxX,
+      minZ: genRoom.minZ,
+      maxZ: genRoom.maxZ,
+      roughnessMap: textures.biomes.generator_bay.floorRoughness,
+      normalMap: textures.biomes.generator_bay.floorNormal,
+      tint: 0xfde68a,
+      maxOpacity: 0.65,
+    });
+  }
+  const initW = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const initH = typeof window !== 'undefined' ? window.innerHeight : 720;
+  const wetReflector = new WetFloorReflector(wetZones, initW, initH);
+  group.add(wetReflector.group);
 
   const roomLights = level.lightState.getRoomLights();
   let lastShadowKey = '';
@@ -860,11 +917,21 @@ export function buildLevelScene(level: LevelState, maxAnisotropy = 8): BuiltLeve
     interactableMeshes,
     beamGradientTexture: textures.beamGradient,
     crateMaterial: propMat,
+    wetReflector,
     update: (dt: number, dimFactor = 1.0, elapsedTime = 0, context?: LevelUpdateContext) => {
       for (const dv of doorVisuals) {
-        const targetAngle = dv.door.isOpen ? Math.PI * 0.48 : 0;
+        const openFrac =
+          dv.door.openFraction !== undefined ? dv.door.openFraction : dv.door.isOpen ? 1.0 : 0.0;
+        const targetAngle = openFrac * Math.PI * 0.48;
         dv.currentAngle += (targetAngle - dv.currentAngle) * Math.min(1, dt * 10);
-        dv.pivot.rotation.y = dv.currentAngle;
+        const shake = context?.doorPoundShake?.get(dv.door.id) ?? 0;
+        const rattleAngle = shake > 0 ? Math.sin(elapsedTime * 72) * 0.045 * shake : 0;
+        dv.pivot.rotation.y = dv.currentAngle + rattleAngle;
+        dv.pivot.position.set(
+          dv.baseX + (shake > 0 ? Math.cos(elapsedTime * 65) * 0.014 * shake : 0),
+          0,
+          dv.baseZ + (shake > 0 ? Math.sin(elapsedTime * 59) * 0.014 * shake : 0),
+        );
       }
 
       for (const kp of keycardPadVisuals) {
@@ -895,16 +962,23 @@ export function buildLevelScene(level: LevelState, maxAnisotropy = 8): BuiltLeve
 
       for (const rlv of roomLightVisuals) {
         const state = roomLights.find((l) => l.roomId === rlv.roomId);
-        const on = (state?.enabled ?? false) && dimFactor > 0;
-        rlv.pointLight.intensity = on ? 16 * dimFactor : 0;
+        const baseOn = (state?.enabled ?? false) && dimFactor > 0;
+        const isSputtering = context?.roomLightFlickerRoomId === rlv.roomId;
+        const sputterMult =
+          isSputtering && baseOn
+            ? Math.sin(elapsedTime * 46) * Math.sin(elapsedTime * 19) > -0.15
+              ? 1.0
+              : 0.14
+            : 1.0;
+        rlv.pointLight.intensity = baseOn ? 16 * dimFactor * sputterMult : 0;
         rlv.pointLight.castShadow = activeShadows.has(rlv.roomId);
-        rlv.fixtureMat.emissiveIntensity = on ? 2.2 * dimFactor : 0.05;
-        rlv.ledMat.color.setHex(on ? 0x4ade80 : 0xef4444);
-        rlv.ledMat.emissive.setHex(on ? 0x4ade80 : 0xef4444);
+        rlv.fixtureMat.emissiveIntensity = baseOn ? 2.2 * dimFactor * sputterMult : 0.05;
+        rlv.ledMat.color.setHex(baseOn ? 0x4ade80 : 0xef4444);
+        rlv.ledMat.emissive.setHex(baseOn ? 0x4ade80 : 0xef4444);
         if (rlv.toggleLever) {
-          rlv.toggleLever.rotation.x = on ? -0.42 : 0.42;
+          rlv.toggleLever.rotation.x = baseOn ? -0.42 : 0.42;
         }
-        crtRooms.push({ code: ROOM_CODES[rlv.roomId] ?? 'SEC', lit: on });
+        crtRooms.push({ code: ROOM_CODES[rlv.roomId] ?? 'SEC', lit: baseOn });
       }
 
       if (shadowKey !== lastShadowKey) {
@@ -950,6 +1024,7 @@ export function buildLevelScene(level: LevelState, maxAnisotropy = 8): BuiltLeve
       archKit.update(dt, elapsedTime, dimFactor, isBlackout);
     },
     dispose: () => {
+      wetReflector.dispose();
       archKit.dispose();
       liveCrt.dispose();
       textures.dispose();
