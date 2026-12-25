@@ -7,6 +7,7 @@ export interface GameSettings {
   subtitles: boolean;
   reducedMotion: boolean;
   flickerReduction: boolean;
+  immersiveHud?: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -16,6 +17,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   subtitles: true,
   reducedMotion: false,
   flickerReduction: false,
+  immersiveHud: false,
 };
 
 const STORAGE_KEY = 'power-cut-settings-v1';
@@ -45,6 +47,8 @@ export function sanitizeSettings(raw: Partial<GameSettings>): GameSettings {
       typeof raw.flickerReduction === 'boolean'
         ? raw.flickerReduction
         : DEFAULT_SETTINGS.flickerReduction,
+    immersiveHud:
+      typeof raw.immersiveHud === 'boolean' ? raw.immersiveHud : Boolean(DEFAULT_SETTINGS.immersiveHud),
   };
 }
 
