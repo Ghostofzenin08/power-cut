@@ -1,4 +1,5 @@
 import { raycastColliders, type AABBCollider, type Vec3Like } from '../world/collision';
+import type { PointLightZone } from './flareSystem';
 
 export interface RoomLightSource {
   id: string;
@@ -22,17 +23,20 @@ export interface FlashlightBeam {
   range: number;
   cosHalfAngle: number;
   intensity: number;
+  /** True during an Overclocked Strobe Burst to trigger immediate entity retreat. */
+  strobeBurst?: boolean;
 }
 
 export interface LightQueryResult {
   lit: boolean;
   source: 'room' | 'flashlight' | 'both' | 'none';
   intensity: number;
+  strobeHit?: boolean;
 }
 
 /**
  * Deterministic light-state manager used by AI and the Phase 2 debug visualizer.
- * Evaluates room lights and the player's flashlight cone with AABB line-of-sight occlusion.
+ * Evaluates room lights, player flashlight / CCTV IR beams, and active Emergency Flares with AABB occlusion.
  */
 export class LightStateManager {
   private readonly roomLights: RoomLightSource[] = [];
@@ -67,12 +71,14 @@ export class LightStateManager {
   }
 
   /**
-   * Determines whether a world-space point is lit by any active room light, flashlight, or extra beam (e.g. CCTV IR).
+   * Determines whether a world-space point is lit by any active room light, flashlight,
+   * extra beam (e.g. CCTV IR), or burning Emergency Chemical Flare.
    */
   queryPoint(
     point: Vec3Like,
     flashlight?: FlashlightBeam,
     extraBeam?: FlashlightBeam,
+    pointLights?: readonly PointLightZone[],
   ): LightQueryResult {
     let litByRoom = false;
     let roomIntensity = 0;
@@ -105,8 +111,30 @@ export class LightStateManager {
       roomIntensity = Math.max(roomIntensity, atten);
     }
 
+    // Active Emergency Chemical Flares create temporary radial safe-light freeze zones
+    if (pointLights && pointLights.length > 0) {
+      for (const fl of pointLights) {
+        if (fl.intensity < 0.2) continue;
+        const dx = point.x - fl.position.x;
+        const dy = point.y - fl.position.y;
+        const dz = point.z - fl.position.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist > fl.radius) continue;
+
+        if (dist > 0.1) {
+          const dir = { x: dx / dist, y: dy / dist, z: dz / dist };
+          const hit = raycastColliders(fl.position, dir, dist - 0.08, this.lightBlockingColliders);
+          if (hit.hit) continue;
+        }
+        litByRoom = true;
+        const atten = Math.max(0.15, (1 - dist / fl.radius) * fl.intensity);
+        roomIntensity = Math.max(roomIntensity, atten);
+      }
+    }
+
     let litByFlashlight = false;
     let flashIntensity = 0;
+    let strobeHit = false;
 
     for (const beam of [flashlight, extraBeam]) {
       if (!beam || !beam.active || beam.intensity < 0.25) continue;
@@ -119,6 +147,7 @@ export class LightStateManager {
         if (dist < 0.2) {
           litByFlashlight = true;
           flashIntensity = Math.max(flashIntensity, beam.intensity);
+          if (beam.strobeBurst) strobeHit = true;
         } else {
           const dirX = dx / dist;
           const dirY = dy / dist;
@@ -136,6 +165,7 @@ export class LightStateManager {
               litByFlashlight = true;
               const distFalloff = Math.max(0.1, 1 - dist / beam.range);
               flashIntensity = Math.max(flashIntensity, beam.intensity * distFalloff);
+              if (beam.strobeBurst) strobeHit = true;
             }
           }
         }
@@ -155,6 +185,7 @@ export class LightStateManager {
       lit: litByRoom || litByFlashlight,
       source,
       intensity: Math.max(roomIntensity, flashIntensity),
+      strobeHit,
     };
   }
 }
