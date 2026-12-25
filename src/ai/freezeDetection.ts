@@ -1,3 +1,4 @@
+import type { PointLightZone } from '../lighting/flareSystem';
 import type {
   FlashlightBeam,
   LightQueryResult,
@@ -7,7 +8,7 @@ import { raycastColliders, type AABBCollider, type Vec3Like } from '../world/col
 
 /**
  * Multi-point light detection for entities.
- * Checks lower torso, chest, and head so doorway peeks or partial beams reliably trigger freeze.
+ * Checks lower torso, chest, and head so doorway peeks, partial beams, or flares reliably trigger freeze.
  */
 export function isEntityLit(
   position: Vec3Like,
@@ -15,18 +16,25 @@ export function isEntityLit(
   lightState: LightStateManager,
   flashlight?: FlashlightBeam,
   extraBeam?: FlashlightBeam,
+  pointLights?: readonly PointLightZone[],
 ): LightQueryResult {
   const sampleHeights = [height * 0.25, height * 0.55, height * 0.88];
-  let bestResult: LightQueryResult = { lit: false, source: 'none', intensity: 0 };
+  let bestResult: LightQueryResult = { lit: false, source: 'none', intensity: 0, strobeHit: false };
 
   for (const offsetY of sampleHeights) {
     const result = lightState.queryPoint(
       { x: position.x, y: position.y + offsetY, z: position.z },
       flashlight,
       extraBeam,
+      pointLights,
     );
     if (result.lit && result.intensity >= bestResult.intensity) {
-      bestResult = result;
+      bestResult = {
+        ...result,
+        strobeHit: Boolean(bestResult.strobeHit || result.strobeHit),
+      };
+    } else if (result.strobeHit) {
+      bestResult.strobeHit = true;
     }
   }
 
