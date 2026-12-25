@@ -8,6 +8,8 @@ export interface PostProcessOptions {
   bloom?: boolean;
   bloomStrength?: number;
   bloomThreshold?: number;
+  ssao?: boolean;
+  ssaoStrength?: number;
   qualityScale?: number;
 }
 
@@ -27,7 +29,101 @@ const FULLSCREEN_VERTEX = /* glsl */ `
   }
 `;
 
-// Soft-knee HDR bright-pass extraction (only emissive HDR highlights > threshold bloom)
+// Half-res Depth-Spiral Ambient Occlusion (zero extra scene pass; reads renderTarget.depthTexture)
+const SSAO_FRAGMENT = /* glsl */ `
+  uniform sampler2D tDepth;
+  uniform vec2 uTexelSize;
+  uniform float uNear;
+  uniform float uFar;
+  varying vec2 vUv;
+
+  float linearizeDepth(float d) {
+    float zNdc = d * 2.0 - 1.0;
+    return (2.0 * uNear * uFar) / max(0.0001, (uFar + uNear - zNdc * (uFar - uNear)));
+  }
+
+  float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+
+  void main() {
+    float centerRaw = texture2D(tDepth, vUv).r;
+    if (centerRaw >= 0.9999) {
+      gl_FragColor = vec4(1.0);
+      return;
+    }
+
+    float centerZ = linearizeDepth(centerRaw);
+    // Keep foreground viewmodel clean from artificial haloing
+    if (centerZ < 0.45) {
+      gl_FragColor = vec4(1.0);
+      return;
+    }
+
+    float radiusPx = clamp(24.0 / max(0.8, centerZ), 4.0, 26.0);
+    float angleOffset = hash12(gl_FragCoord.xy) * 6.2831853;
+    float occ = 0.0;
+
+    for (int i = 0; i < 8; i++) {
+      float fi = float(i);
+      float ang = angleOffset + fi * 2.3999632; // Golden angle
+      float rad = ((fi + 0.5) / 8.0) * radiusPx;
+      vec2 sampleUv = clamp(vUv + vec2(cos(ang), sin(ang)) * rad * uTexelSize, 0.002, 0.998);
+      float sampleZ = linearizeDepth(texture2D(tDepth, sampleUv).r);
+
+      float dz = centerZ - sampleZ;
+      if (dz > 0.035 && dz < 0.85) {
+        float rangeFade = 1.0 - smoothstep(0.18, 0.85, dz);
+        occ += rangeFade;
+      }
+    }
+
+    float ao = clamp(1.0 - (occ / 8.0) * 0.82, 0.28, 1.0);
+    gl_FragColor = vec4(ao, ao, ao, 1.0);
+  }
+`;
+
+// Depth-aware 5-tap cross bilateral blur for crisp noise-free contact shadows
+const SSAO_BLUR_FRAGMENT = /* glsl */ `
+  uniform sampler2D tAo;
+  uniform sampler2D tDepth;
+  uniform vec2 uTexelSize;
+  uniform float uNear;
+  uniform float uFar;
+  varying vec2 vUv;
+
+  float linearizeDepth(float d) {
+    float zNdc = d * 2.0 - 1.0;
+    return (2.0 * uNear * uFar) / max(0.0001, (uFar + uNear - zNdc * (uFar - uNear)));
+  }
+
+  void main() {
+    float centerZ = linearizeDepth(texture2D(tDepth, vUv).r);
+    float sum = texture2D(tAo, vUv).r * 2.0;
+    float wSum = 2.0;
+
+    vec2 offs[4];
+    offs[0] = vec2(-1.5, -0.5);
+    offs[1] = vec2( 1.5,  0.5);
+    offs[2] = vec2(-0.5,  1.5);
+    offs[3] = vec2( 0.5, -1.5);
+
+    for (int i = 0; i < 4; i++) {
+      vec2 suv = clamp(vUv + offs[i] * uTexelSize, 0.002, 0.998);
+      float sz = linearizeDepth(texture2D(tDepth, suv).r);
+      float w = exp(-abs(sz - centerZ) * 4.5);
+      sum += texture2D(tAo, suv).r * w;
+      wSum += w;
+    }
+
+    float blurred = sum / max(0.001, wSum);
+    gl_FragColor = vec4(blurred, blurred, blurred, 1.0);
+  }
+`;
+
+// Soft-knee HDR bright-pass extraction
 const BRIGHT_EXTRACT_FRAGMENT = /* glsl */ `
   uniform sampler2D tDiffuse;
   uniform float uThreshold;
@@ -44,7 +140,7 @@ const BRIGHT_EXTRACT_FRAGMENT = /* glsl */ `
   }
 `;
 
-// Dual-Kawase 5-tap blur pass (used for both downsampling and upsampling mip bloom)
+// Dual-Kawase 5-tap blur pass
 const KAWASE_BLUR_FRAGMENT = /* glsl */ `
   uniform sampler2D tDiffuse;
   uniform vec2 uTexelSize;
@@ -62,16 +158,18 @@ const KAWASE_BLUR_FRAGMENT = /* glsl */ `
   }
 `;
 
-// Final cinematic horror + selective HDR bloom + luminance-weighted Kodak grain + CRT CCTV pass
+// Final cinematic horror + SSAO + selective HDR bloom + luminance-weighted grain + CRT CCTV pass
 const COMPOSITE_FRAGMENT = /* glsl */ `
   uniform sampler2D tDiffuse;
   uniform sampler2D tBloom;
+  uniform sampler2D tAo;
   uniform float uTime;
   uniform float uTension;
   uniform float uVignette;
   uniform float uGrain;
   uniform float uChromatic;
   uniform float uBloomStrength;
+  uniform float uSsaoStrength;
   uniform float uCctvMode;
   uniform float uCctvInterference;
   uniform float uGlitch;
@@ -94,7 +192,6 @@ const COMPOSITE_FRAGMENT = /* glsl */ `
   void main() {
     vec2 uv = vUv;
 
-    // Optional CRT lens curvature + horizontal tracking glitch in CCTV or Catch mode
     if (uCctvMode > 0.5) {
       uv = barrelDistort(uv, 0.16);
       float barY = fract(uTime * 0.14);
@@ -109,7 +206,6 @@ const COMPOSITE_FRAGMENT = /* glsl */ `
       uv.x += shift;
     }
 
-    // Out-of-bounds CRT bezel mask
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
       gl_FragColor = vec4(0.01, 0.02, 0.015, 1.0);
       return;
@@ -129,37 +225,38 @@ const COMPOSITE_FRAGMENT = /* glsl */ `
       col = texture2D(tDiffuse, uv).rgb;
     }
 
+    // Apply half-res Depth-Spiral SSAO before additive bloom so glowing emissives pop cleanly
+    if (uSsaoStrength > 0.01 && uCctvMode < 0.5) {
+      float ao = texture2D(tAo, uv).r;
+      col *= mix(1.0, ao, uSsaoStrength);
+    }
+
     // Selective HDR Bloom blended in linear space prior to ACES Filmic tone mapping
     if (uBloomStrength > 0.001) {
       vec3 bloomCol = texture2D(tBloom, uv).rgb;
       col += bloomCol * uBloomStrength;
     }
 
-    // Filmic Horror Color Grading (cool slate shadows, subtle warm amber highlights)
     float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
     if (uCctvMode > 0.5) {
-      // Green phosphor night-vision grade + crisp horizontal scanlines
       float nv = pow(max(luma, 0.0), 0.85) * 1.25;
       vec3 phosphor = vec3(nv * 0.34, nv * 1.06, nv * 0.58) + col * vec3(0.12, 0.28, 0.16);
       float scanline = 0.91 + 0.09 * sin(uv.y * 720.0);
       float staticNoise = (fastNoise(uv * 420.0, uTime * 3.0) - 0.5) * (0.045 + uCctvInterference * 0.16);
       col = phosphor * scanline + staticNoise;
     } else {
-      // Subtle desaturation under extreme horror tension
       col = mix(col, vec3(luma), uTension * 0.24);
       vec3 shadowTint = vec3(0.90, 0.95, 1.05);
       vec3 highlightTint = vec3(1.04, 1.00, 0.94);
       col *= mix(shadowTint, highlightTint, smoothstep(0.05, 0.55, luma));
     }
 
-    // Luminance-weighted Kodak film grain (attenuated in near-black troughs so shadows stay clean!)
     if (uGrain > 0.5 && uCctvMode < 0.5) {
       float grainWeight = mix(0.16, 1.0, smoothstep(0.012, 0.22, luma));
-      float noise = (fastNoise(uv * 540.0, uTime) - 0.5) * (0.022 + uTension * 0.018) * grainWeight;
+      float noise = (fastNoise(uv * 540.0, uTime) - 0.5) * (0.02 + uTension * 0.016) * grainWeight;
       col += noise;
     }
 
-    // Vignette + Tension Heartbeat Edge Pulse
     if (uVignette > 0.5) {
       float heartbeat = uFlickerSafe > 0.5
         ? 0.0
@@ -168,7 +265,6 @@ const COMPOSITE_FRAGMENT = /* glsl */ `
       float vig = smoothstep(0.76, 0.14, distSq * vigRadius);
       col *= mix(0.32, 1.0, vig);
 
-      // Subtle crimson adrenaline edge during high threat tension or catch sequence
       float edgeDanger = smoothstep(0.16, 0.65, distSq) * (max(0.0, uTension - 0.45) * 0.35 + uDamageFlash * 0.85);
       col += vec3(0.65, 0.04, 0.03) * edgeDanger;
     }
@@ -180,23 +276,29 @@ const COMPOSITE_FRAGMENT = /* glsl */ `
 `;
 
 /**
- * Zero-dependency HDR Post-Processing Pipeline:
- * - Linear HalfFloat HDR scene capture
+ * Zero-dependency v3.0 HDR Post-Processing Pipeline:
+ * - Linear HalfFloat HDR scene capture WITH native DepthTexture
+ * - Half-resolution Depth-Spiral SSAO + depth-aware bilateral blur
  * - Soft-knee HDR threshold + 4-step Dual-Kawase Mip Bloom
- * - Luminance-weighted Kodak film grain, filmic horror split-tone grading, tension pulse vignette
- * - Native GPU CRT barrel-distortion + scanlines + VHS interference for CCTV Surveillance mode
+ * - Luminance-weighted Kodak grain, filmic horror split-tone grading, tension pulse vignette
+ * - Native GPU CRT barrel-distortion + scanlines + VHS interference for CCTV Surveillance
  */
 export class PostProcessPipeline {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
-  private readonly camera: THREE.Camera;
+  private readonly camera: THREE.PerspectiveCamera;
   private readonly renderTarget: THREE.WebGLRenderTarget;
+  private readonly depthTexture: THREE.DepthTexture;
+  private readonly ssaoRawTarget: THREE.WebGLRenderTarget;
+  private readonly ssaoBlurTarget: THREE.WebGLRenderTarget;
   private readonly bloomTargets: THREE.WebGLRenderTarget[];
   private readonly quadScene: THREE.Scene;
   private readonly quadCamera: THREE.OrthographicCamera;
   private readonly quadMesh: THREE.Mesh;
   private readonly quadGeometry: THREE.PlaneGeometry;
 
+  private readonly ssaoMat: THREE.ShaderMaterial;
+  private readonly ssaoBlurMat: THREE.ShaderMaterial;
   private readonly brightMat: THREE.ShaderMaterial;
   private readonly kawaseMat: THREE.ShaderMaterial;
   private readonly compositeMat: THREE.ShaderMaterial;
@@ -209,10 +311,12 @@ export class PostProcessPipeline {
     bloom: true,
     bloomStrength: 0.48,
     bloomThreshold: 1.05,
+    ssao: true,
+    ssaoStrength: 0.68,
     qualityScale: 0.9,
   };
 
-  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
+  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
@@ -222,6 +326,8 @@ export class PostProcessPipeline {
     const scale = this.options.qualityScale ?? 0.9;
     const baseW = Math.max(1, Math.floor(size.x * scale));
     const baseH = Math.max(1, Math.floor(size.y * scale));
+    const halfW = Math.max(1, baseW >> 1);
+    const halfH = Math.max(1, baseH >> 1);
 
     const rtOpts: THREE.RenderTargetOptions = {
       type: THREE.HalfFloatType,
@@ -230,19 +336,62 @@ export class PostProcessPipeline {
       depthBuffer: false,
     };
 
+    this.depthTexture = new THREE.DepthTexture(baseW, baseH, THREE.UnsignedIntType);
+    this.depthTexture.format = THREE.DepthFormat;
+    this.depthTexture.minFilter = THREE.NearestFilter;
+    this.depthTexture.magFilter = THREE.NearestFilter;
+
     this.renderTarget = new THREE.WebGLRenderTarget(baseW, baseH, {
       ...rtOpts,
       depthBuffer: true,
+      depthTexture: this.depthTexture,
     });
 
-    // Pyramid: [0] 1/2 bright, [1] 1/4 down, [2] 1/8 down, [3] 1/4 up, [4] 1/2 final bloom
+    this.ssaoRawTarget = new THREE.WebGLRenderTarget(halfW, halfH, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: false,
+    });
+    this.ssaoBlurTarget = new THREE.WebGLRenderTarget(halfW, halfH, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: false,
+    });
+
     this.bloomTargets = [
-      new THREE.WebGLRenderTarget(Math.max(1, baseW >> 1), Math.max(1, baseH >> 1), rtOpts),
+      new THREE.WebGLRenderTarget(halfW, halfH, rtOpts),
       new THREE.WebGLRenderTarget(Math.max(1, baseW >> 2), Math.max(1, baseH >> 2), rtOpts),
       new THREE.WebGLRenderTarget(Math.max(1, baseW >> 3), Math.max(1, baseH >> 3), rtOpts),
       new THREE.WebGLRenderTarget(Math.max(1, baseW >> 2), Math.max(1, baseH >> 2), rtOpts),
-      new THREE.WebGLRenderTarget(Math.max(1, baseW >> 1), Math.max(1, baseH >> 1), rtOpts),
+      new THREE.WebGLRenderTarget(halfW, halfH, rtOpts),
     ];
+
+    this.ssaoMat = new THREE.ShaderMaterial({
+      uniforms: {
+        tDepth: { value: this.depthTexture },
+        uTexelSize: { value: new THREE.Vector2(1 / halfW, 1 / halfH) },
+        uNear: { value: camera.near },
+        uFar: { value: camera.far },
+      },
+      vertexShader: FULLSCREEN_VERTEX,
+      fragmentShader: SSAO_FRAGMENT,
+      depthTest: false,
+      depthWrite: false,
+    });
+
+    this.ssaoBlurMat = new THREE.ShaderMaterial({
+      uniforms: {
+        tAo: { value: this.ssaoRawTarget.texture },
+        tDepth: { value: this.depthTexture },
+        uTexelSize: { value: new THREE.Vector2(1 / halfW, 1 / halfH) },
+        uNear: { value: camera.near },
+        uFar: { value: camera.far },
+      },
+      vertexShader: FULLSCREEN_VERTEX,
+      fragmentShader: SSAO_BLUR_FRAGMENT,
+      depthTest: false,
+      depthWrite: false,
+    });
 
     this.brightMat = new THREE.ShaderMaterial({
       uniforms: {
@@ -271,12 +420,14 @@ export class PostProcessPipeline {
       uniforms: {
         tDiffuse: { value: this.renderTarget.texture },
         tBloom: { value: this.bloomTargets[4]?.texture ?? this.renderTarget.texture },
+        tAo: { value: this.ssaoBlurTarget.texture },
         uTime: { value: 0 },
         uTension: { value: 0 },
         uVignette: { value: 1 },
         uGrain: { value: 1 },
         uChromatic: { value: 1 },
         uBloomStrength: { value: this.options.bloomStrength ?? 0.48 },
+        uSsaoStrength: { value: this.options.ssaoStrength ?? 0.68 },
         uCctvMode: { value: 0 },
         uCctvInterference: { value: 0 },
         uGlitch: { value: 0 },
@@ -309,6 +460,10 @@ export class PostProcessPipeline {
       'uBloomStrength',
       this.options.bloom !== false ? (this.options.bloomStrength ?? 0.48) : 0,
     );
+    this.setCompositeUniform(
+      'uSsaoStrength',
+      this.options.ssao !== false ? (this.options.ssaoStrength ?? 0.68) : 0,
+    );
     const threshUniform = this.brightMat.uniforms['uThreshold'];
     if (threshUniform && next.bloomThreshold !== undefined) {
       threshUniform.value = next.bloomThreshold;
@@ -333,12 +488,25 @@ export class PostProcessPipeline {
     const scale = this.options.qualityScale ?? 0.9;
     const baseW = Math.max(1, Math.floor(width * scale));
     const baseH = Math.max(1, Math.floor(height * scale));
+    const halfW = Math.max(1, baseW >> 1);
+    const halfH = Math.max(1, baseH >> 1);
+
     this.renderTarget.setSize(baseW, baseH);
+    this.ssaoRawTarget.setSize(halfW, halfH);
+    this.ssaoBlurTarget.setSize(halfW, halfH);
+
+    const ssaoTexel = this.ssaoMat.uniforms['uTexelSize'];
+    const blurTexel = this.ssaoBlurMat.uniforms['uTexelSize'];
+    if (ssaoTexel) (ssaoTexel.value as THREE.Vector2).set(1 / halfW, 1 / halfH);
+    if (blurTexel) (blurTexel.value as THREE.Vector2).set(1 / halfW, 1 / halfH);
 
     const scales = [2, 4, 8, 4, 2];
     for (let i = 0; i < this.bloomTargets.length; i++) {
       const div = scales[i] ?? 2;
-      this.bloomTargets[i]?.setSize(Math.max(1, Math.floor(baseW / div)), Math.max(1, Math.floor(baseH / div)));
+      this.bloomTargets[i]?.setSize(
+        Math.max(1, Math.floor(baseW / div)),
+        Math.max(1, Math.floor(baseH / div)),
+      );
     }
   }
 
@@ -354,30 +522,50 @@ export class PostProcessPipeline {
       return;
     }
 
-    // 1. Render linear HDR 3D scene
+    // 1. Render linear HDR 3D scene + DepthTexture
     this.renderer.setRenderTarget(this.renderTarget);
     this.renderer.render(this.scene, this.camera);
     onAfterScenePass();
 
-    // 2. Dual-Kawase Selective HDR Bloom Pyramid (skipped if bloom disabled)
+    // 2. Half-Res Depth-Spiral SSAO + Bilateral Blur (skipped on low quality or CCTV mode)
+    const ssaoActive =
+      this.options.ssao !== false &&
+      (this.options.ssaoStrength ?? 0.68) > 0.01 &&
+      !frameState.cctvMode;
+    if (ssaoActive) {
+      const nearU = this.ssaoMat.uniforms['uNear'];
+      const farU = this.ssaoMat.uniforms['uFar'];
+      if (nearU) nearU.value = this.camera.near;
+      if (farU) farU.value = this.camera.far;
+      const bNear = this.ssaoBlurMat.uniforms['uNear'];
+      const bFar = this.ssaoBlurMat.uniforms['uFar'];
+      if (bNear) bNear.value = this.camera.near;
+      if (bFar) bFar.value = this.camera.far;
+
+      this.quadMesh.material = this.ssaoMat;
+      this.renderer.setRenderTarget(this.ssaoRawTarget);
+      this.renderer.render(this.quadScene, this.quadCamera);
+
+      this.quadMesh.material = this.ssaoBlurMat;
+      this.renderer.setRenderTarget(this.ssaoBlurTarget);
+      this.renderer.render(this.quadScene, this.quadCamera);
+    }
+
+    // 3. Dual-Kawase Selective HDR Bloom Pyramid
     const bloomActive = this.options.bloom !== false && (this.options.bloomStrength ?? 0.48) > 0.001;
     const [t0, t1, t2, t3, t4] = this.bloomTargets;
     if (bloomActive && t0 && t1 && t2 && t3 && t4) {
-      // Bright-pass extract into half-res
       this.quadMesh.material = this.brightMat;
       this.renderer.setRenderTarget(t0);
       this.renderer.render(this.quadScene, this.quadCamera);
 
-      // Downsample passes
       this.runKawasePass(t0, t1, 1.5);
       this.runKawasePass(t1, t2, 2.2);
-
-      // Upsample blur passes
       this.runKawasePass(t2, t3, 2.2);
       this.runKawasePass(t3, t4, 1.5);
     }
 
-    // 3. Final Cinematic Composite + Tone Mapping + sRGB output
+    // 4. Final Cinematic Composite + ACES Filmic Tone Mapping + sRGB output
     this.quadMesh.material = this.compositeMat;
     this.setCompositeUniform('uTime', elapsedTime);
     this.setCompositeUniform('uTension', tension);
@@ -390,14 +578,23 @@ export class PostProcessPipeline {
       'uBloomStrength',
       bloomActive ? (this.options.bloomStrength ?? 0.48) : 0,
     );
+    this.setCompositeUniform(
+      'uSsaoStrength',
+      ssaoActive ? (this.options.ssaoStrength ?? 0.68) : 0,
+    );
 
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.quadScene, this.quadCamera);
   }
 
   dispose(): void {
+    this.depthTexture.dispose();
     this.renderTarget.dispose();
+    this.ssaoRawTarget.dispose();
+    this.ssaoBlurTarget.dispose();
     for (const rt of this.bloomTargets) rt.dispose();
+    this.ssaoMat.dispose();
+    this.ssaoBlurMat.dispose();
     this.brightMat.dispose();
     this.kawaseMat.dispose();
     this.compositeMat.dispose();
