@@ -147,8 +147,7 @@ function bootstrap(): void {
 
   const controlHintPill = document.createElement('div');
   controlHintPill.className = 'control-hint-pill';
-  controlHintPill.textContent =
-    'Click mouse-look • [Tab] Blueprint • [G] Flare • [RMB] Strobe • [U] UV • [P] Pause';
+  controlHintPill.textContent = 'CLICK VIEWPORT TO LOCK MOUSE';
   controlHintPill.style.display = 'none';
   document.body.appendChild(controlHintPill);
 
@@ -519,6 +518,13 @@ function bootstrap(): void {
         menu.showNone();
         syncHudVisibility(true);
         inputManager.requestPointerLock();
+      },
+      onUiHover: () => {
+        audio.playUiHover();
+      },
+      onUiConfirm: () => {
+        audio.resume();
+        audio.playUiConfirm();
       },
     },
     currentSave?.currentNight ?? null,
