@@ -37,6 +37,7 @@ export class DebugOverlay {
   toggle(): void {
     this.visible = !this.visible;
     this.root.style.display = this.visible ? 'block' : 'none';
+    document.body.classList.toggle('debug-active', this.visible);
   }
 
   isVisible(): boolean {
