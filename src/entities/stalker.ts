@@ -3,6 +3,7 @@ import { findPath } from '../ai/pathfinding';
 import type { PointLightZone } from '../lighting/flareSystem';
 import type { FlashlightBeam, LightStateManager } from '../lighting/lightStateManager';
 import type { Vec3Like } from '../world/collision';
+import type { DoorDef } from '../world/levelData';
 import type { NavGrid } from '../world/navGrid';
 
 export type EntityAIState = 'idle' | 'hunt' | 'frozen' | 'retreat';
@@ -28,12 +29,16 @@ export interface StalkerSnapshot {
   isLit: boolean;
   frozenStutterPhase: number;
   caughtPlayer: boolean;
+  /** Non-null on the exact tick the Stalker violently pounds a closed steel door. */
+  justPoundedDoorId?: string | null;
 }
 
 export interface StalkerUpdateExtras {
   pointLights?: readonly PointLightZone[];
   noiseTarget?: Vec3Like | null;
   playerHidden?: boolean;
+  doors?: readonly DoorDef[];
+  speedMultiplier?: number;
 }
 
 function lerpAngle(a: number, b: number, t: number): number {
@@ -47,7 +52,7 @@ function lerpAngle(a: number, b: number, t: number): number {
  * - Freezes immediately when lit by room light, flashlight, CCTV IR, or Emergency Flare
  * - Retreats immediately if struck by an Overclocked Strobe Burst or held in light (~5.5s)
  * - Hunts the player through darkness and investigates loud sprint/door/machinery noises
- * - Loses direct tracking when the player hides safely inside a Maintenance Locker
+ * - Violently pounds closed bulkhead doors blocking its pursuit, shaking them & spiking door draw
  */
 export class Stalker {
   readonly id: string;
@@ -72,6 +77,8 @@ export class Stalker {
   private retreatTimer = 0;
   private repathTimer = 0;
   private frozenStutterPhase = 0;
+  private poundCooldown = 0;
+  private justPoundedDoorId: string | null = null;
   private waypoints: Vec3Like[] = [];
   private caughtPlayer = false;
 
@@ -106,6 +113,8 @@ export class Stalker {
     this.retreatTimer = 0;
     this.repathTimer = 0;
     this.frozenStutterPhase = 0;
+    this.poundCooldown = 0;
+    this.justPoundedDoorId = null;
     this.waypoints = [];
     this.caughtPlayer = false;
   }
@@ -121,6 +130,10 @@ export class Stalker {
   ): void {
     this.prevPos = { ...this.currPos };
     this.prevYaw = this.currYaw;
+    this.justPoundedDoorId = null;
+    if (this.poundCooldown > 0) {
+      this.poundCooldown = Math.max(0, this.poundCooldown - dt);
+    }
 
     if (this.caughtPlayer) return;
 
@@ -134,14 +147,9 @@ export class Stalker {
     );
     this.isLit = lightResult.lit;
 
-    // Freeze-in-light rule overrides movement; Overclocked Strobe Burst forces immediate retreat!
     if (this.isLit) {
       if (this.state !== 'frozen') {
-        if (this.state === 'retreat') {
-          this.preFreezeState = 'retreat';
-        } else {
-          this.preFreezeState = 'hunt';
-        }
+        this.preFreezeState = this.state === 'retreat' ? 'retreat' : 'hunt';
         this.state = 'frozen';
       }
       this.litAccumulated += dt;
@@ -149,12 +157,13 @@ export class Stalker {
 
       if (lightResult.strobeHit || this.litAccumulated >= this.retreatAfterLitSeconds) {
         this.preFreezeState = 'retreat';
-        this.retreatTimer = lightResult.strobeHit ? this.retreatDuration * 1.35 : this.retreatDuration;
+        this.retreatTimer = lightResult.strobeHit
+          ? this.retreatDuration * 1.35
+          : this.retreatDuration;
       }
       return;
     }
 
-    // Unlit: exit frozen state
     this.litAccumulated = Math.max(0, this.litAccumulated - dt * 0.5);
     if (this.state === 'frozen') {
       this.state = this.preFreezeState;
@@ -163,6 +172,7 @@ export class Stalker {
 
     const playerHidden = extras?.playerHidden ?? false;
     const noiseTarget = extras?.noiseTarget ?? null;
+    const speedMult = extras?.speedMultiplier ?? 1.0;
     const distToPlayer = Math.hypot(playerPos.x - this.currPos.x, playerPos.z - this.currPos.z);
 
     if (this.state === 'idle') {
@@ -184,9 +194,7 @@ export class Stalker {
       return;
     }
 
-    // State === 'hunt'
     if (playerHidden) {
-      // Player is safely concealed inside a Maintenance Locker: investigate noise or drift home
       const patrolTarget = noiseTarget ?? this.homePos;
       this.moveAlongPath(dt, patrolTarget, this.huntSpeed * 0.78, navGrid, lightState);
       return;
@@ -197,9 +205,39 @@ export class Stalker {
       return;
     }
 
-    // Prioritize nearby loud noises if player is far away, otherwise hunt player directly
     const huntTarget = noiseTarget && distToPlayer > 7.5 ? noiseTarget : playerPos;
-    this.moveAlongPath(dt, huntTarget, this.huntSpeed, navGrid, lightState);
+    const moved = this.moveAlongPath(
+      dt,
+      huntTarget,
+      this.huntSpeed * speedMult,
+      navGrid,
+      lightState,
+    );
+
+    // Door-Pounding Behavior: if blocked by a closed steel bulkhead door while player is near, pound it!
+    if (!moved && extras?.doors && distToPlayer < 10.5) {
+      let nearestClosedDoor: DoorDef | null = null;
+      let bestDist = 2.15;
+      for (const door of extras.doors) {
+        if (door.isOpen) continue;
+        const d = Math.hypot(door.x - this.currPos.x, door.z - this.currPos.z);
+        if (d < bestDist) {
+          bestDist = d;
+          nearestClosedDoor = door;
+        }
+      }
+      if (nearestClosedDoor) {
+        const dx = nearestClosedDoor.x - this.currPos.x;
+        const dz = nearestClosedDoor.z - this.currPos.z;
+        const targetYaw = Math.atan2(-dx, -dz);
+        this.currYaw = lerpAngle(this.currYaw, targetYaw, Math.min(1, dt * 10));
+
+        if (this.poundCooldown <= 0) {
+          this.justPoundedDoorId = nearestClosedDoor.id;
+          this.poundCooldown = 1.15;
+        }
+      }
+    }
 
     const postDist = Math.hypot(playerPos.x - this.currPos.x, playerPos.z - this.currPos.z);
     if (postDist <= this.catchRadius) {
@@ -213,7 +251,7 @@ export class Stalker {
     speed: number,
     navGrid: NavGrid,
     lightState: LightStateManager,
-  ): void {
+  ): boolean {
     this.repathTimer -= dt;
     if (this.repathTimer <= 0 || this.waypoints.length === 0) {
       this.repathTimer = 0.35;
@@ -221,7 +259,7 @@ export class Stalker {
     }
 
     const nextWp = this.waypoints[0];
-    if (!nextWp) return;
+    if (!nextWp) return false;
 
     const dx = nextWp.x - this.currPos.x;
     const dz = nextWp.z - this.currPos.z;
@@ -229,7 +267,7 @@ export class Stalker {
 
     if (dist < 0.12) {
       this.waypoints.shift();
-      return;
+      return true;
     }
 
     const step = Math.min(dist, speed * dt);
@@ -240,6 +278,7 @@ export class Stalker {
 
     const targetYaw = Math.atan2(-dirX, -dirZ);
     this.currYaw = lerpAngle(this.currYaw, targetYaw, Math.min(1, dt * 10));
+    return true;
   }
 
   getSnapshot(alpha = 1): StalkerSnapshot {
@@ -253,6 +292,7 @@ export class Stalker {
       isLit: this.isLit,
       frozenStutterPhase: this.frozenStutterPhase,
       caughtPlayer: this.caughtPlayer,
+      justPoundedDoorId: this.justPoundedDoorId,
     };
   }
 }
