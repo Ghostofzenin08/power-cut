@@ -1,5 +1,6 @@
 import { isEntityLit } from '../ai/freezeDetection';
 import { findPath } from '../ai/pathfinding';
+import type { PointLightZone } from '../lighting/flareSystem';
 import type { FlashlightBeam, LightStateManager } from '../lighting/lightStateManager';
 import type { Vec3Like } from '../world/collision';
 import type { NavGrid } from '../world/navGrid';
@@ -29,6 +30,12 @@ export interface StalkerSnapshot {
   caughtPlayer: boolean;
 }
 
+export interface StalkerUpdateExtras {
+  pointLights?: readonly PointLightZone[];
+  noiseTarget?: Vec3Like | null;
+  playerHidden?: boolean;
+}
+
 function lerpAngle(a: number, b: number, t: number): number {
   let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
   if (diff < -Math.PI) diff += Math.PI * 2;
@@ -37,9 +44,10 @@ function lerpAngle(a: number, b: number, t: number): number {
 
 /**
  * Pure simulation for the Stalker entity:
- * - Freezes immediately when lit by room light or flashlight
- * - Hunts the player through darkness using A* over NavGrid
- * - Retreats briefly if held in light continuously
+ * - Freezes immediately when lit by room light, flashlight, CCTV IR, or Emergency Flare
+ * - Retreats immediately if struck by an Overclocked Strobe Burst or held in light (~5.5s)
+ * - Hunts the player through darkness and investigates loud sprint/door/machinery noises
+ * - Loses direct tracking when the player hides safely inside a Maintenance Locker
  */
 export class Stalker {
   readonly id: string;
@@ -109,16 +117,24 @@ export class Stalker {
     lightState: LightStateManager,
     flashlight?: FlashlightBeam,
     extraBeam?: FlashlightBeam,
+    extras?: StalkerUpdateExtras,
   ): void {
     this.prevPos = { ...this.currPos };
     this.prevYaw = this.currYaw;
 
     if (this.caughtPlayer) return;
 
-    const lightResult = isEntityLit(this.currPos, this.height, lightState, flashlight, extraBeam);
+    const lightResult = isEntityLit(
+      this.currPos,
+      this.height,
+      lightState,
+      flashlight,
+      extraBeam,
+      extras?.pointLights,
+    );
     this.isLit = lightResult.lit;
 
-    // Freeze-in-light rule overrides movement
+    // Freeze-in-light rule overrides movement; Overclocked Strobe Burst forces immediate retreat!
     if (this.isLit) {
       if (this.state !== 'frozen') {
         if (this.state === 'retreat') {
@@ -131,9 +147,9 @@ export class Stalker {
       this.litAccumulated += dt;
       this.frozenStutterPhase += dt * 42;
 
-      if (this.litAccumulated >= this.retreatAfterLitSeconds) {
+      if (lightResult.strobeHit || this.litAccumulated >= this.retreatAfterLitSeconds) {
         this.preFreezeState = 'retreat';
-        this.retreatTimer = this.retreatDuration;
+        this.retreatTimer = lightResult.strobeHit ? this.retreatDuration * 1.35 : this.retreatDuration;
       }
       return;
     }
@@ -145,10 +161,12 @@ export class Stalker {
       this.repathTimer = 0;
     }
 
+    const playerHidden = extras?.playerHidden ?? false;
+    const noiseTarget = extras?.noiseTarget ?? null;
     const distToPlayer = Math.hypot(playerPos.x - this.currPos.x, playerPos.z - this.currPos.z);
 
     if (this.state === 'idle') {
-      if (distToPlayer <= this.aggroRadius) {
+      if (noiseTarget || (!playerHidden && distToPlayer <= this.aggroRadius)) {
         this.state = 'hunt';
         this.repathTimer = 0;
       }
@@ -167,14 +185,22 @@ export class Stalker {
     }
 
     // State === 'hunt'
+    if (playerHidden) {
+      // Player is safely concealed inside a Maintenance Locker: investigate noise or drift home
+      const patrolTarget = noiseTarget ?? this.homePos;
+      this.moveAlongPath(dt, patrolTarget, this.huntSpeed * 0.78, navGrid, lightState);
+      return;
+    }
+
     if (distToPlayer <= this.catchRadius) {
       this.caughtPlayer = true;
       return;
     }
 
-    this.moveAlongPath(dt, playerPos, this.huntSpeed, navGrid, lightState);
+    // Prioritize nearby loud noises if player is far away, otherwise hunt player directly
+    const huntTarget = noiseTarget && distToPlayer > 7.5 ? noiseTarget : playerPos;
+    this.moveAlongPath(dt, huntTarget, this.huntSpeed, navGrid, lightState);
 
-    // Check catch after moving
     const postDist = Math.hypot(playerPos.x - this.currPos.x, playerPos.z - this.currPos.z);
     if (postDist <= this.catchRadius) {
       this.caughtPlayer = true;
