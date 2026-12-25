@@ -231,6 +231,91 @@ export class AudioEngine {
     this.playTone(620, 310, 0.06, 'square', 0.06, false);
   }
 
+  /** Heavy metallic bulkhead slam when the Stalker violently pounds a closed powered door. */
+  playDoorPound(pos: Vec3Like, occlusion = 0): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const panner = this.createSpatialPanner(this.ctx, pos);
+    const lpf = this.createOcclusionFilter(this.ctx, occlusion * 0.7);
+    const atten = 1 - occlusion * 0.25;
+
+    // Deep sub-metallic door resonance boom
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(118, now);
+    osc.frequency.exponentialRampToValueAtTime(32, now + 0.36);
+
+    const oGain = this.ctx.createGain();
+    oGain.gain.setValueAtTime(0.42 * atten, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    osc.connect(oGain);
+    oGain.connect(lpf);
+
+    // Metallic clatter burst
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 680;
+    bp.Q.value = 2.6;
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.28 * atten, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    src.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(lpf);
+
+    lpf.connect(panner);
+    panner.connect(this.masterGain);
+    if (this.reverbSend) panner.connect(this.reverbSend);
+
+    osc.start(now);
+    osc.stop(now + 0.45);
+    src.start(now);
+    src.stop(now + 0.24);
+  }
+
+  /** Eerie AI Director micro-scare sounds (distant pipe groan, puddle drip, vent rattle). */
+  playMicroScare(kind: 'pipe_groan' | 'water_drip' | 'vent_rattle', pos: Vec3Like): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const panner = this.createSpatialPanner(this.ctx, pos);
+
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    if (kind === 'water_drip') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1180, now);
+      osc.frequency.exponentialRampToValueAtTime(1650, now + 0.06);
+      gain.gain.setValueAtTime(0.06, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    } else if (kind === 'pipe_groan') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(92, now);
+      osc.frequency.exponentialRampToValueAtTime(54, now + 0.85);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+    } else {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.linearRampToValueAtTime(190, now + 0.14);
+      gain.gain.setValueAtTime(0.075, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    }
+
+    const lpf = this.ctx.createBiquadFilter();
+    lpf.type = 'lowpass';
+    lpf.frequency.value = kind === 'water_drip' ? 4200 : 620;
+
+    osc.connect(lpf);
+    lpf.connect(gain);
+    gain.connect(panner);
+    panner.connect(this.masterGain);
+    if (this.reverbSend) panner.connect(this.reverbSend);
+    osc.start(now);
+    osc.stop(now + 0.95);
+  }
+
   playPickupChime(): void {
     this.playTone(580, 880, 0.12, 'sine', 0.11, true);
     this.playTone(880, 1180, 0.16, 'triangle', 0.06, true);
