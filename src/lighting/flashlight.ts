@@ -13,7 +13,7 @@ export interface FlashlightConfig {
 
 /**
  * Pure simulation state for the player's flashlight.
- * Handles battery drain, low-battery flicker, and deterministic beam intensity.
+ * Handles battery drain, low-battery flicker, Overclocked Strobe Burst, and deterministic beam intensity.
  */
 export class Flashlight {
   readonly maxBattery: number;
@@ -27,6 +27,8 @@ export class Flashlight {
   private battery: number;
   private flickerClock = 0;
   private currentIntensity = 0;
+  private strobeRemaining = 0;
+  private strobeCooldown = 0;
   flickerReduction = false;
 
   constructor(config: FlashlightConfig = {}) {
@@ -56,14 +58,47 @@ export class Flashlight {
     this.battery = Math.min(this.maxBattery, Math.max(0, this.battery + amount));
   }
 
+  /**
+   * Fires an Overclocked Strobe Burst (-15% battery, 1.0s duration, 6.0s cooldown)
+   * that immediately forces Stalker/Lurker entities in the beam into retreat.
+   */
+  triggerStrobeBurst(): boolean {
+    const cost = this.maxBattery * 0.15;
+    if (this.strobeCooldown > 0 || this.battery < cost) {
+      return false;
+    }
+    this.battery = Math.max(0, this.battery - cost);
+    this.enabled = true;
+    this.strobeRemaining = 1.0;
+    this.strobeCooldown = 6.0;
+    this.currentIntensity = this.flickerReduction ? 1.55 : 2.2;
+    return true;
+  }
+
   update(dt: number): void {
+    const safeDt = Math.max(0, dt);
+
+    if (this.strobeCooldown > 0) {
+      this.strobeCooldown = Math.max(0, this.strobeCooldown - safeDt);
+    }
+
+    if (this.strobeRemaining > 0) {
+      this.strobeRemaining = Math.max(0, this.strobeRemaining - safeDt);
+      if (this.strobeRemaining > 0) {
+        this.currentIntensity = this.flickerReduction
+          ? 1.55
+          : 1.8 + Math.abs(Math.sin(this.strobeRemaining * 32)) * 0.7;
+        return;
+      }
+    }
+
     if (!this.enabled || this.battery <= 0) {
       this.enabled = false;
       this.currentIntensity = 0;
       return;
     }
 
-    this.battery = Math.max(0, this.battery - this.drainPerSecond * dt);
+    this.battery = Math.max(0, this.battery - this.drainPerSecond * safeDt);
     if (this.battery <= 0) {
       this.enabled = false;
       this.currentIntensity = 0;
@@ -73,10 +108,9 @@ export class Flashlight {
     if (this.battery <= this.flickerThreshold) {
       const ratio = this.battery / this.flickerThreshold;
       if (this.flickerReduction) {
-        // Photosensitivity-safe smooth dim instead of rapid strobing
         this.currentIntensity = 0.35 + 0.65 * ratio;
       } else {
-        this.flickerClock += dt;
+        this.flickerClock += safeDt;
         const wave =
           Math.sin(this.flickerClock * 23.0) * 0.45 +
           Math.sin(this.flickerClock * 51.7) * 0.35 +
@@ -90,7 +124,19 @@ export class Flashlight {
   }
 
   get isOn(): boolean {
-    return this.enabled && this.battery > 0;
+    return (this.enabled && this.battery > 0) || this.strobeRemaining > 0;
+  }
+
+  get isStrobeActive(): boolean {
+    return this.strobeRemaining > 0;
+  }
+
+  get strobeReady(): boolean {
+    return this.strobeCooldown <= 0 && this.battery >= this.maxBattery * 0.15;
+  }
+
+  get strobeCooldownRemaining(): number {
+    return this.strobeCooldown;
   }
 
   /** Whether the beam is currently emitting enough light to freeze entities. */
