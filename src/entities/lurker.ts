@@ -1,5 +1,6 @@
 import { isEntityLit } from '../ai/freezeDetection';
 import { findPath } from '../ai/pathfinding';
+import type { PointLightZone } from '../lighting/flareSystem';
 import type { FlashlightBeam, LightStateManager } from '../lighting/lightStateManager';
 import type { Vec3Like } from '../world/collision';
 import type { NavGrid } from '../world/navGrid';
@@ -28,9 +29,15 @@ export interface LurkerSnapshot {
   caughtPlayer: boolean;
 }
 
+export interface LurkerUpdateExtras {
+  pointLights?: readonly PointLightZone[];
+  noiseTarget?: Vec3Like | null;
+  playerHidden?: boolean;
+}
+
 /**
  * Lurker: hides in dark corners ('ambush'), lunges at high speed when the player
- * enters its dark proximity, and is revealed & frozen by light.
+ * enters its dark proximity or makes loud noise nearby, and is revealed & frozen by light/flares.
  */
 export class Lurker {
   readonly id: string;
@@ -90,19 +97,27 @@ export class Lurker {
     lightState: LightStateManager,
     flashlight?: FlashlightBeam,
     extraBeam?: FlashlightBeam,
+    extras?: LurkerUpdateExtras,
   ): void {
     this.prevPos = { ...this.currPos };
     if (this.caughtPlayer) return;
 
-    const lit = isEntityLit(this.currPos, this.height, lightState, flashlight, extraBeam);
+    const lit = isEntityLit(
+      this.currPos,
+      this.height,
+      lightState,
+      flashlight,
+      extraBeam,
+      extras?.pointLights,
+    );
     this.isLit = lit.lit;
 
     if (this.isLit) {
       this.state = 'frozen';
       this.litAccumulated += dt;
       this.stutterPhase += dt * 48;
-      if (this.litAccumulated >= this.retreatAfterLitSeconds) {
-        this.retreatTimer = 3.0;
+      if (lit.strobeHit || this.litAccumulated >= this.retreatAfterLitSeconds) {
+        this.retreatTimer = lit.strobeHit ? 4.2 : 3.0;
       }
       return;
     }
@@ -113,6 +128,8 @@ export class Lurker {
     }
     this.litAccumulated = Math.max(0, this.litAccumulated - dt * 0.5);
 
+    const playerHidden = extras?.playerHidden ?? false;
+    const noiseTarget = extras?.noiseTarget ?? null;
     const distToPlayer = Math.hypot(playerPos.x - this.currPos.x, playerPos.z - this.currPos.z);
 
     if (this.state === 'retreat') {
@@ -126,7 +143,7 @@ export class Lurker {
     }
 
     if (this.state === 'ambush') {
-      if (distToPlayer <= this.ambushRadius) {
+      if ((!playerHidden && distToPlayer <= this.ambushRadius) || noiseTarget) {
         this.state = 'hunt';
         this.repathTimer = 0;
       }
@@ -134,11 +151,17 @@ export class Lurker {
     }
 
     // Hunt lunge
+    if (playerHidden) {
+      this.moveAlongPath(dt, this.cornerPos, this.retreatSpeed * 0.75, navGrid, lightState);
+      return;
+    }
+
     if (distToPlayer <= this.catchRadius) {
       this.caughtPlayer = true;
       return;
     }
-    this.moveAlongPath(dt, playerPos, this.lungeSpeed, navGrid, lightState);
+    const target = noiseTarget && distToPlayer > this.ambushRadius ? noiseTarget : playerPos;
+    this.moveAlongPath(dt, target, this.lungeSpeed, navGrid, lightState);
     if (
       Math.hypot(playerPos.x - this.currPos.x, playerPos.z - this.currPos.z) <= this.catchRadius
     ) {
