@@ -1,16 +1,16 @@
 import type { CctvCameraDef } from '../world/cctvSystem';
 
 /**
- * Tactical green-phosphor CRT surveillance overlay with live REC timestamp,
- * clickable [1-4] camera selector strip, motion-detection threat indicator,
- * and zero overlap with the F3 debug box or bottom hints.
+ * Authentic analog broadcast security viewfinder for the 4-camera CCTV monitor:
+ * hairline viewfinder corners, blinking red REC diode, channel timestamp,
+ * motion-detection threat banner, and horizontal broadcast channel switcher.
  */
 export class CctvOverlay {
   private readonly root: HTMLDivElement;
-  private readonly headerEl: HTMLDivElement;
+  private readonly recDot: HTMLSpanElement;
+  private readonly metaText: HTMLSpanElement;
+  private readonly irPill: HTMLSpanElement;
   private readonly motionBadge: HTMLDivElement;
-  private readonly camStrip: HTMLDivElement;
-  private readonly footerEl: HTMLDivElement;
   private readonly camButtons: HTMLButtonElement[] = [];
 
   constructor(
@@ -21,42 +21,58 @@ export class CctvOverlay {
     this.root.className = 'cctv-overlay';
     this.root.style.display = 'none';
 
-    const topGroup = document.createElement('div');
-    topGroup.className = 'cctv-top-bar';
+    // Hairline optical viewfinder corners + faint center calibration crosshair
+    const reticleLayer = document.createElement('div');
+    reticleLayer.className = 'cctv-frame-ticks';
+    reticleLayer.innerHTML =
+      '<i class="vf tl"></i><i class="vf tr"></i><i class="vf bl"></i><i class="vf br"></i><i class="vf-center"></i>';
 
-    this.headerEl = document.createElement('div');
-    this.headerEl.className = 'cctv-header';
+    const topBar = document.createElement('div');
+    topBar.className = 'cctv-top-bar';
+
+    const header = document.createElement('div');
+    header.className = 'cctv-header';
+    this.recDot = document.createElement('span');
+    this.recDot.className = 'cctv-rec-dot';
+    this.metaText = document.createElement('span');
+    this.irPill = document.createElement('span');
+    this.irPill.className = 'cctv-ir-pill';
+    header.append(this.recDot, this.metaText, this.irPill);
 
     this.motionBadge = document.createElement('div');
     this.motionBadge.className = 'cctv-motion-badge';
-    this.motionBadge.textContent = '⚠ MOTION DETECTED IN SECTOR';
+    this.motionBadge.textContent = '! MOTION DETECTED IN SECTOR';
     this.motionBadge.style.display = 'none';
 
-    topGroup.append(this.headerEl, this.motionBadge);
+    topBar.append(header, this.motionBadge);
 
     const bottomGroup = document.createElement('div');
     bottomGroup.className = 'cctv-bottom-group';
 
-    this.camStrip = document.createElement('div');
-    this.camStrip.className = 'cctv-cam-strip';
+    const camStrip = document.createElement('div');
+    camStrip.className = 'cctv-cam-strip';
     cameras.forEach((cam, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'cctv-cam-btn';
-      btn.textContent = `[${idx + 1}] ${cam.label.toUpperCase()}`;
+      btn.innerHTML = `<span class="cam-idx">0${idx + 1}</span><span>${cam.label.toUpperCase()}</span>`;
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         onSelectCamera?.(idx);
       });
       this.camButtons.push(btn);
-      this.camStrip.appendChild(btn);
+      camStrip.appendChild(btn);
     });
 
-    this.footerEl = document.createElement('div');
-    this.footerEl.className = 'cctv-footer';
+    const footer = document.createElement('div');
+    footer.className = 'cctv-footer';
+    footer.innerHTML =
+      '<kbd class="keycap sm">1-4</kbd><span>FEED</span>' +
+      '<kbd class="keycap sm">F</kbd><span>IR FLOOD</span>' +
+      '<kbd class="keycap sm">E</kbd><span>EXIT MONITOR</span>';
 
-    bottomGroup.append(this.camStrip, this.footerEl);
-    this.root.append(topGroup, bottomGroup);
+    bottomGroup.append(camStrip, footer);
+    this.root.append(reticleLayer, topBar, bottomGroup);
     document.body.appendChild(this.root);
   }
 
@@ -77,12 +93,13 @@ export class CctvOverlay {
     const secs = Math.floor(elapsedSeconds % 60)
       .toString()
       .padStart(2, '0');
-    const blink = Math.floor(elapsedSeconds * 2) % 2 === 0 ? '●' : '○';
+    const blinkOn = Math.floor(elapsedSeconds * 2) % 2 === 0;
 
-    this.headerEl.textContent = `${blink} REC ${mins}:${secs}  |  ${cam.code}: ${cam.label.toUpperCase()}  |  IR: ${irOn ? 'ON' : 'OFF'}`;
+    this.recDot.classList.toggle('on', blinkOn);
+    this.metaText.textContent = `REC  00:${mins}:${secs}  //  ${cam.code} ${cam.label.toUpperCase()}`;
+    this.irPill.textContent = irOn ? 'IR FLOOD: ON' : 'IR FLOOD: OFF';
+    this.irPill.classList.toggle('active', irOn);
     this.motionBadge.style.display = motionDetected ? 'block' : 'none';
-    this.footerEl.textContent =
-      '[1-4 / A-D] Switch Camera  •  [F] IR Floodlight  •  [E / P] Exit Monitor';
 
     this.camButtons.forEach((btn, idx) => {
       const isCurrent = cam.code.endsWith(`0${idx + 1}`);
