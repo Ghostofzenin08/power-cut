@@ -1,5 +1,6 @@
 import { isEntityLit, isEntityObserved } from '../ai/freezeDetection';
 import { findPath } from '../ai/pathfinding';
+import type { PointLightZone } from '../lighting/flareSystem';
 import type { FlashlightBeam, LightStateManager } from '../lighting/lightStateManager';
 import type { AABBCollider, Vec3Like } from '../world/collision';
 import type { NavGrid } from '../world/navGrid';
@@ -83,11 +84,20 @@ export class Mimic {
     lightState: LightStateManager,
     flashlight?: FlashlightBeam,
     extraBeam?: FlashlightBeam,
+    pointLights?: readonly PointLightZone[],
+    playerHidden = false,
   ): void {
     this.prevPos = { ...this.currPos };
     if (this.caughtPlayer) return;
 
-    const lit = isEntityLit(this.currPos, this.height, lightState, flashlight, extraBeam);
+    const lit = isEntityLit(
+      this.currPos,
+      this.height,
+      lightState,
+      flashlight,
+      extraBeam,
+      pointLights,
+    );
     this.isLit = lit.lit;
     this.isObserved = isEntityObserved(
       this.currPos,
@@ -98,7 +108,7 @@ export class Mimic {
     );
 
     // Freezes into disguised prop pose whenever lit OR observed
-    if (this.isLit || this.isObserved) {
+    if (this.isLit || this.isObserved || playerHidden) {
       this.state = 'frozen';
       return;
     }
