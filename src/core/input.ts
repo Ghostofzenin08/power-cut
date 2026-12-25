@@ -7,11 +7,14 @@ export interface InputSnapshot {
   lookDeltaY: number;
   sprint: boolean;
   crouch: boolean;
+  interactHeld?: boolean;
+  uvHeld?: boolean;
   interactPressed: boolean;
   altInteractPressed: boolean;
   flashlightPressed: boolean;
   flarePressed?: boolean;
   strobePressed?: boolean;
+  tabletTogglePressed?: boolean;
   cctvPrevPressed?: boolean;
   cctvNextPressed?: boolean;
   cameraSelectIndex?: number | null;
@@ -72,11 +75,14 @@ export class InputManager {
 
   private lookDeltaX = 0;
   private lookDeltaY = 0;
+  private interactHeldState = false;
+  private uvHeldState = false;
   private interactQueued = false;
   private altInteractQueued = false;
   private flashlightQueued = false;
   private flareQueued = false;
   private strobeQueued = false;
+  private tabletToggleQueued = false;
   private cctvPrevQueued = false;
   private cctvNextQueued = false;
   private cameraSelectQueued: number | null = null;
@@ -203,11 +209,14 @@ export class InputManager {
       lookDeltaY: lookY,
       sprint,
       crouch,
+      interactHeld: this.interactHeldState,
+      uvHeld: this.uvHeldState,
       interactPressed: this.interactQueued,
       altInteractPressed: this.altInteractQueued,
       flashlightPressed: this.flashlightQueued,
       flarePressed: this.flareQueued,
       strobePressed: this.strobeQueued,
+      tabletTogglePressed: this.tabletToggleQueued,
       cctvPrevPressed: this.cctvPrevQueued,
       cctvNextPressed: this.cctvNextQueued,
       cameraSelectIndex: this.cameraSelectQueued,
@@ -229,6 +238,7 @@ export class InputManager {
     this.flashlightQueued = false;
     this.flareQueued = false;
     this.strobeQueued = false;
+    this.tabletToggleQueued = false;
     this.cctvPrevQueued = false;
     this.cctvNextQueued = false;
     this.cameraSelectQueued = null;
@@ -359,7 +369,15 @@ export class InputManager {
         this.keys.crouch = true;
         break;
       case 'KeyE':
+        this.interactHeldState = true;
         if (!e.repeat) this.interactQueued = true;
+        break;
+      case 'KeyU':
+        this.uvHeldState = true;
+        break;
+      case 'Tab':
+        e.preventDefault();
+        if (!e.repeat) this.tabletToggleQueued = true;
         break;
       case 'KeyQ':
         if (!e.repeat) this.altInteractQueued = true;
@@ -432,6 +450,12 @@ export class InputManager {
       case 'KeyC':
       case 'ControlLeft':
         this.keys.crouch = false;
+        break;
+      case 'KeyE':
+        this.interactHeldState = false;
+        break;
+      case 'KeyU':
+        this.uvHeldState = false;
         break;
       default:
         break;
