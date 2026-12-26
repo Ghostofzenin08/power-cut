@@ -61,6 +61,8 @@ export class MenuBackdropCamera {
         yaw: isFrozenWindow ? Math.PI * 0.85 : progress <= 0.42 ? -Math.PI / 2 : Math.PI / 2,
         isLit: isFrozenWindow,
         frozenStutterPhase: elapsedTime * 42,
+        frozenPoseIndex: Math.floor(elapsedTime / 14.0) % 6,
+        flickerBurstActive: false,
         caughtPlayer: false,
       };
     }
