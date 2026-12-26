@@ -28,6 +28,10 @@ export interface StalkerSnapshot {
   yaw: number;
   isLit: boolean;
   frozenStutterPhase: number;
+  /** Deterministic contorted statue pose [0..5] locked whenever light hits the Stalker. */
+  frozenPoseIndex: number;
+  /** True during the brief high-speed darkness lunge right after a light flickers off. */
+  flickerBurstActive: boolean;
   caughtPlayer: boolean;
   /** Non-null on the exact tick the Stalker violently pounds a closed steel door. */
   justPoundedDoorId?: string | null;
@@ -77,6 +81,8 @@ export class Stalker {
   private retreatTimer = 0;
   private repathTimer = 0;
   private frozenStutterPhase = 0;
+  private frozenPoseIndex = 0;
+  private flickerBurstTimer = 0;
   private poundCooldown = 0;
   private justPoundedDoorId: string | null = null;
   private waypoints: Vec3Like[] = [];
@@ -113,6 +119,8 @@ export class Stalker {
     this.retreatTimer = 0;
     this.repathTimer = 0;
     this.frozenStutterPhase = 0;
+    this.frozenPoseIndex = 0;
+    this.flickerBurstTimer = 0;
     this.poundCooldown = 0;
     this.justPoundedDoorId = null;
     this.waypoints = [];
@@ -151,7 +159,9 @@ export class Stalker {
       if (this.state !== 'frozen') {
         this.preFreezeState = this.state === 'retreat' ? 'retreat' : 'hunt';
         this.state = 'frozen';
+        this.frozenPoseIndex = (this.frozenPoseIndex + 1) % 6;
       }
+      this.flickerBurstTimer = 0;
       this.litAccumulated += dt;
       this.frozenStutterPhase += dt * 42;
 
@@ -168,6 +178,13 @@ export class Stalker {
     if (this.state === 'frozen') {
       this.state = this.preFreezeState;
       this.repathTimer = 0;
+      // Darkness snap-lunge: when lights flicker off mid-hunt, Stalker darts forward rapidly
+      if (this.state === 'hunt') {
+        this.flickerBurstTimer = 0.26;
+      }
+    }
+    if (this.flickerBurstTimer > 0) {
+      this.flickerBurstTimer = Math.max(0, this.flickerBurstTimer - dt);
     }
 
     const playerHidden = extras?.playerHidden ?? false;
@@ -206,10 +223,11 @@ export class Stalker {
     }
 
     const huntTarget = noiseTarget && distToPlayer > 7.5 ? noiseTarget : playerPos;
+    const burstMult = this.flickerBurstTimer > 0 ? 2.25 : 1.0;
     const moved = this.moveAlongPath(
       dt,
       huntTarget,
-      this.huntSpeed * speedMult,
+      this.huntSpeed * speedMult * burstMult,
       navGrid,
       lightState,
     );
@@ -291,6 +309,8 @@ export class Stalker {
       yaw: lerpAngle(this.prevYaw, this.currYaw, alpha),
       isLit: this.isLit,
       frozenStutterPhase: this.frozenStutterPhase,
+      frozenPoseIndex: this.frozenPoseIndex,
+      flickerBurstActive: this.flickerBurstTimer > 0,
       caughtPlayer: this.caughtPlayer,
       justPoundedDoorId: this.justPoundedDoorId,
     };
