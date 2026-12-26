@@ -1,6 +1,6 @@
 import type { Vec3Like } from '../world/collision';
 
-export type NoiseKind = 'sprint' | 'door' | 'generator' | 'flare' | 'breaker';
+export type NoiseKind = 'sprint' | 'door' | 'generator' | 'flare' | 'breaker' | 'voice';
 
 export interface NoiseEvent {
   x: number;
