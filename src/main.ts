@@ -3,9 +3,11 @@ import './style.css';
 import { AiDirector } from './ai/aiDirector';
 import { NoiseSystem } from './ai/noiseSystem';
 import { AudioEngine } from './audio/audioEngine';
+import { LiveMicCapture } from './audio/micDetector';
 import { computeAudioOcclusion, computeThreatTension } from './audio/spatialMath';
 import { CameraDolly } from './core/cameraDolly';
 import { CatchSequence } from './core/catchSequence';
+import { RollingClipRecorder } from './core/clipRecorder';
 import { GameLoop } from './core/gameLoop';
 import { InputManager, type InputSnapshot } from './core/input';
 import { MenuBackdropCamera } from './core/menuBackdropCamera';
@@ -37,6 +39,7 @@ import {
   type SaveDataV1,
 } from './save/saveManager';
 import { evaluateShift } from './save/shiftStats';
+import { BodycamOverlay } from './ui/bodycamOverlay';
 import { CctvOverlay } from './ui/cctvOverlay';
 import { DebugOverlay } from './ui/debugOverlay';
 import { parseShiftUrlParams, type IncidentReportData } from './ui/incidentCardExport';
@@ -123,7 +126,10 @@ function bootstrap(): void {
   );
 
   const audio = new AudioEngine();
+  const micCapture = new LiveMicCapture();
+  const clipRecorder = new RollingClipRecorder();
   const inputManager = new InputManager(sceneManager.domElement);
+  const bodycamOverlay = new BodycamOverlay();
   const debugOverlay = new DebugOverlay();
   const interactPrompt = new InteractPrompt();
   const powerHud = new PowerHud();
@@ -292,7 +298,9 @@ function bootstrap(): void {
     const inLocker = playing && hidingSystem.isHiding();
     const inDolly = playing && cameraDolly.isActive();
     const zeroHud = Boolean(settings.immersiveHud);
+    const bodycamOn = settings.bodycamMode !== false;
 
+    bodycamOverlay.setVisible(playing && bodycamOn && !inCctv && !inLocker && !inDolly);
     powerHud.setVisible(playing && !zeroHud && !inDolly);
     objectivesHud.setVisible(playing && !zeroHud && !inCctv && !inDolly);
     interactPrompt.setHudVisible(playing && !inCctv && !inLocker && !inDolly);
@@ -353,10 +361,17 @@ function bootstrap(): void {
   let heartbeatTimer = 0;
   let entityStepTimer = 0;
   let prevStalkerState = '';
+  let prevStalkerFlickerBurst = false;
   let prevLurkerState = '';
   let prevMimicState = '';
   let prevEvent = 'none';
   let prevBlackout = false;
+  let micLevel = 0;
+  let micDecibels = 34;
+  let micAlertTimer = 0;
+  let capturedSnapshotUrl: string | null = null;
+  let catchElapsedForSnap = 0;
+  let captureSnapshotNextFrame = false;
   let tutMoved = false;
   let tutFlashlight = false;
   let tutInteracted = false;
@@ -435,10 +450,19 @@ function bootstrap(): void {
 
     nextEventTimer = eventRng.range(level.night.eventMinSeconds, level.night.eventMaxSeconds);
     prevStalkerState = '';
+    prevStalkerFlickerBurst = false;
     prevLurkerState = '';
     prevMimicState = '';
     prevEvent = 'none';
     prevBlackout = false;
+    micCapture.meter.reset();
+    micLevel = 0;
+    micDecibels = 34;
+    micAlertTimer = 0;
+    capturedSnapshotUrl = null;
+    catchElapsedForSnap = 0;
+    captureSnapshotNextFrame = false;
+    clipRecorder.clearClip();
     shiftElapsedSeconds = 0;
     shiftBlackouts = 0;
     shiftFreezes = 0;
@@ -453,6 +477,27 @@ function bootstrap(): void {
     tutorial.reset(currentNight === 1);
   };
 
+  const beginShiftRecording = (): void => {
+    clipRecorder.start(sceneManager.domElement, audio.getCaptureStream());
+  };
+
+  const toggleRealMicMode = (enable: boolean): void => {
+    if (enable) {
+      menu.setMicStatus('requesting', true);
+      void micCapture.enable().then((status) => {
+        const enabledNow = status === 'active';
+        settings = { ...settings, micEnabled: enabledNow };
+        saveSettings(settings);
+        menu.setMicStatus(status, enabledNow);
+      });
+    } else {
+      micCapture.disable();
+      settings = { ...settings, micEnabled: false };
+      saveSettings(settings);
+      menu.setMicStatus('off', false);
+    }
+  };
+
   const menu = new MenuSystem(
     settings,
     {
@@ -462,6 +507,7 @@ function bootstrap(): void {
         currentSave = null;
         menu.setContinueNight(null, {});
         loadNight(urlShift.night ?? 1, urlShift.seed ?? 'power-cut-shift');
+        beginShiftRecording();
         menu.showNone();
         syncHudVisibility(true);
         inputManager.requestPointerLock();
@@ -469,6 +515,7 @@ function bootstrap(): void {
       onContinueGame: () => {
         audio.resume();
         loadNight(currentSave?.currentNight ?? 1, currentSave?.seed ?? 'power-cut-shift');
+        beginShiftRecording();
         menu.showNone();
         syncHudVisibility(true);
         inputManager.requestPointerLock();
@@ -476,6 +523,7 @@ function bootstrap(): void {
       onStartCustomShift: (nightNumber: number, seed: string) => {
         audio.resume();
         loadNight(nightNumber, seed);
+        beginShiftRecording();
         menu.showNone();
         syncHudVisibility(true);
         inputManager.requestPointerLock();
@@ -489,6 +537,7 @@ function bootstrap(): void {
       onRestartNight: () => {
         audio.resume();
         loadNight(currentNight);
+        beginShiftRecording();
         menu.showNone();
         syncHudVisibility(true);
         inputManager.requestPointerLock();
@@ -496,6 +545,7 @@ function bootstrap(): void {
       onNextNight: () => {
         audio.resume();
         loadNight(Math.min(4, currentNight + 1));
+        beginShiftRecording();
         menu.showNone();
         syncHudVisibility(true);
         inputManager.requestPointerLock();
@@ -504,6 +554,7 @@ function bootstrap(): void {
         if (document.pointerLockElement) {
           document.exitPointerLock();
         }
+        clipRecorder.stop();
         cctv.close();
         cctvOverlay.setVisible(false);
         cameraDolly.cancel();
@@ -514,6 +565,11 @@ function bootstrap(): void {
         syncHudVisibility(false);
       },
       onSettingsChange: applySettings,
+      onToggleMicMode: toggleRealMicMode,
+      onDownloadDeathClip: () => {
+        const cleanSeed = activeSeed.replace(/[^a-z0-9_-]/gi, '_');
+        clipRecorder.downloadLatestClip(`power-cut-n${currentNight}-${cleanSeed}.webm`);
+      },
       onCloseMemo: () => {
         menu.showNone();
         syncHudVisibility(true);
@@ -752,6 +808,8 @@ function bootstrap(): void {
     freezesTriggered: shiftFreezes,
     blackoutsCount: shiftBlackouts,
     causeOfDeath,
+    snapshotDataUrl: capturedSnapshotUrl,
+    peakMicDb: micCapture.isActive() ? micCapture.meter.getPeakDecibels() : null,
   });
 
   const startCatch = (killer: 'stalker' | 'lurker' | 'mimic', entityPos: Vec3Like): void => {
@@ -762,6 +820,9 @@ function bootstrap(): void {
     wristTablet.setOpen(false);
     hidingSystem.reset();
     syncHudVisibility(false);
+    capturedSnapshotUrl = null;
+    catchElapsedForSnap = 0;
+    captureSnapshotNextFrame = false;
     audio.playCatchStinger();
     catchSequence.start(killer, entityPos);
   };
@@ -808,6 +869,7 @@ function bootstrap(): void {
       if (menu.screen === 'death') {
         if (latestInput.restartPressed) {
           loadNight(currentNight);
+          beginShiftRecording();
           menu.showNone();
           syncHudVisibility(true);
           inputManager.requestPointerLock();
@@ -818,11 +880,13 @@ function bootstrap(): void {
       if (menu.screen === 'victory') {
         if (latestInput.nextNightPressed && currentNight < 4) {
           loadNight(currentNight + 1);
+          beginShiftRecording();
           menu.showNone();
           syncHudVisibility(true);
           inputManager.requestPointerLock();
         } else if (latestInput.restartPressed) {
           loadNight(currentNight);
+          beginShiftRecording();
           menu.showNone();
           syncHudVisibility(true);
           inputManager.requestPointerLock();
@@ -835,6 +899,10 @@ function bootstrap(): void {
       }
 
       if (catchSequence.isActive()) {
+        catchElapsedForSnap += dt;
+        if (!capturedSnapshotUrl && catchElapsedForSnap >= 0.14) {
+          captureSnapshotNextFrame = true;
+        }
         const cRes = catchSequence.update(dt, settings.reducedMotion, settings.flickerReduction);
         catchGlitch = cRes.glitch;
         catchDamageFlash = cRes.damageFlash;
@@ -844,7 +912,12 @@ function bootstrap(): void {
           sceneManager.camera.fov = 72;
           sceneManager.camera.updateProjectionMatrix();
           if (document.pointerLockElement) document.exitPointerLock();
-          menu.showDeath(cRes.killer, buildReport('TERMINATED', 'KIA', cRes.killer));
+          menu.showDeath(cRes.killer, buildReport('TERMINATED', 'KIA', cRes.killer), false);
+          void clipRecorder.finalizeClip().then((blob) => {
+            if (blob && menu.screen === 'death') {
+              menu.setDeathClipReady(true);
+            }
+          });
         }
         return;
       }
@@ -936,6 +1009,33 @@ function bootstrap(): void {
       graceTimer.update(dt);
       noiseSystem.update(dt);
       flareSystem.update(dt, level.colliders);
+
+      if (micAlertTimer > 0) {
+        micAlertTimer = Math.max(0, micAlertTimer - dt);
+      }
+      if (micCapture.isActive()) {
+        const micSample = micCapture.sample(dt);
+        micLevel = micSample.level;
+        micDecibels = micSample.decibels;
+        if (micSample.triggered) {
+          micAlertTimer = 0.85;
+          const voiceOrigin = player.getFeetPosition();
+          noiseSystem.emit(
+            voiceOrigin,
+            micSample.noiseRadius,
+            'voice',
+            micSample.noiseIntensity,
+            5.2,
+          );
+          subtitles.push(
+            `[VOICE HEARD (${micSample.decibels} dB) — SOMETHING TURNED TOWARD YOU]`,
+            1.9,
+          );
+        }
+      } else {
+        micLevel = 0;
+        micDecibels = 34;
+      }
 
       if (!graceTimer.isActive()) {
         nextEventTimer -= dt;
@@ -1321,6 +1421,11 @@ function bootstrap(): void {
           subtitles.push('[Stalker frozen in light]', 1.6);
           tutFroze = true;
         }
+        if (sSnap.flickerBurstActive && !prevStalkerFlickerBurst) {
+          const occ = computeAudioOcclusion(eye, sSnap, level.colliders);
+          audio.playFlickerSnap(sSnap, occ);
+        }
+        prevStalkerFlickerBurst = sSnap.flickerBurstActive;
         // Door-Pounding impact feedback (shake + lock sparks + fuel drain + occluded steel bang!)
         if (sSnap.justPoundedDoorId) {
           const poundedDoor = level.doors.find((d) => d.id === sSnap.justPoundedDoorId);
@@ -1402,6 +1507,7 @@ function bootstrap(): void {
       }
       if (level.objectives.getSnapshot().shiftComplete) {
         if (document.pointerLockElement) document.exitPointerLock();
+        clipRecorder.stop();
         syncHudVisibility(false);
         const evaluation = evaluateShift({
           elapsedSeconds: shiftElapsedSeconds,
@@ -1528,6 +1634,16 @@ function bootstrap(): void {
         strobeCooldown: flashlight.strobeCooldownRemaining,
         roomStates,
         hiding: isHidden,
+      });
+      bodycamOverlay.update({
+        elapsedSeconds: shiftElapsedSeconds,
+        nightNumber: currentNight,
+        roomCode: ROOM_CODES[curRoom.id] ?? 'COR',
+        micStatus: micCapture.getStatus(),
+        micLevel,
+        micDecibels,
+        micAlertActive: micAlertTimer > 0,
+        recordingClip: clipRecorder.isRunning(),
       });
       objectivesHud.update(level.objectives.getSnapshot(), level.night);
 
@@ -1698,8 +1814,15 @@ function bootstrap(): void {
         cctvIrLight.intensity = 0;
         catchRimLight.intensity = 0;
       } else {
+        const bodycamOn = settings.bodycamMode !== false;
+        const handheldRoll =
+          bodycamOn && !settings.reducedMotion
+            ? Math.sin(visualTime * 1.9) * 0.008 +
+              Math.sin(visualTime * 7.2) * Math.min(1, playerMoveSpeed / 4.2) * 0.015 +
+              (currentTension > 0.45 ? Math.sin(visualTime * 13.0) * currentTension * 0.012 : 0)
+            : 0;
         sceneManager.camera.position.set(pose.x, pose.y, pose.z);
-        sceneManager.camera.rotation.set(pose.pitch, pose.yaw, 0, 'YXZ');
+        sceneManager.camera.rotation.set(pose.pitch, pose.yaw, handheldRoll, 'YXZ');
         catchRimLight.intensity = 0;
         cctvIrLight.intensity = 0;
 
@@ -1713,6 +1836,7 @@ function bootstrap(): void {
           moveSpeed: playerMoveSpeed,
           crouching: player.crouching,
           reducedMotion: settings.reducedMotion,
+          bodycamMode: bodycamOn,
           holdActionKind:
             holdTargetKind === 'generator'
               ? 'refuel'
@@ -1852,8 +1976,23 @@ function bootstrap(): void {
           glitch: catchGlitch,
           damageFlash: catchDamageFlash,
           flickerSafe: settings.flickerReduction,
+          bodycamMode: settings.bodycamMode !== false && !cctv.isActive(),
+          micSpike: micAlertTimer,
         },
       );
+
+      if (captureSnapshotNextFrame) {
+        captureSnapshotNextFrame = false;
+        try {
+          capturedSnapshotUrl = sceneManager.domElement.toDataURL('image/jpeg', 0.88);
+        } catch {
+          capturedSnapshotUrl = null;
+        }
+      }
+
+      if (menu.screen === 'none') {
+        clipRecorder.tick(clampedDt);
+      }
 
       const instFrameMs = Math.max(0.1, frameDt * 1000);
       const instFps = 1000 / instFrameMs;
@@ -1889,7 +2028,10 @@ function bootstrap(): void {
 
   window.addEventListener('beforeunload', () => {
     gameLoop.stop();
+    clipRecorder.stop();
+    micCapture.disable();
     inputManager.dispose();
+    bodycamOverlay.dispose();
     debugOverlay.dispose();
     interactPrompt.dispose();
     powerHud.dispose();
