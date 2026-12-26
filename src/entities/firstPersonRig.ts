@@ -13,6 +13,7 @@ export interface FirstPersonRigOptions {
   moveSpeed: number;
   crouching: boolean;
   reducedMotion: boolean;
+  bodycamMode?: boolean;
   holdActionProgress?: number;
   holdActionKind?: 'refuel' | 'breaker' | null;
 }
@@ -327,10 +328,12 @@ export class FirstPersonRig {
       : Math.abs(Math.sin(this.walkPhase * 0.5)) * 0.014 * Math.min(1, opts.moveSpeed / 3.5);
     const breathY = opts.reducedMotion ? 0 : Math.sin(elapsedTime * 1.7) * 0.003;
     const crouchDrop = opts.crouching ? -0.025 : 0;
+    const bcOffsetX = opts.bodycamMode ? 0.055 : 0;
+    const bcOffsetY = opts.bodycamMode ? -0.055 : 0;
 
     this.flashlightBody.position.set(
-      0.22 - this.swayYaw * 0.16 + bobX,
-      -0.185 + crouchDrop + this.swayPitch * 0.12 - bobY + breathY - this.clickRecoil * 0.008,
+      0.22 + bcOffsetX - this.swayYaw * 0.16 + bobX,
+      -0.185 + bcOffsetY + crouchDrop + this.swayPitch * 0.12 - bobY + breathY - this.clickRecoil * 0.008,
       -0.34 + this.clickRecoil * 0.015,
     );
     this.flashlightBody.rotation.set(
