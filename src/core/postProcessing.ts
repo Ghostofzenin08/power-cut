@@ -19,6 +19,8 @@ export interface PostProcessFrameState {
   glitch?: number;
   damageFlash?: number;
   flickerSafe?: boolean;
+  bodycamMode?: boolean;
+  micSpike?: number;
 }
 
 const FULLSCREEN_VERTEX = /* glsl */ `
@@ -175,6 +177,8 @@ const COMPOSITE_FRAGMENT = /* glsl */ `
   uniform float uGlitch;
   uniform float uDamageFlash;
   uniform float uFlickerSafe;
+  uniform float uBodycamMode;
+  uniform float uMicSpike;
   varying vec2 vUv;
 
   float fastNoise(vec2 uv, float t) {
@@ -198,6 +202,13 @@ const COMPOSITE_FRAGMENT = /* glsl */ `
       float barMask = smoothstep(0.035, 0.0, abs(uv.y - barY));
       float tear = (fastNoise(vec2(floor(uv.y * 120.0), floor(uTime * 24.0)), uTime) - 0.5);
       uv.x += tear * (0.002 + barMask * 0.006 + uCctvInterference * 0.022) * (1.0 - uFlickerSafe * 0.7);
+    } else if (uBodycamMode > 0.5) {
+      // Wide-angle chest/helmet bodycam optical barrel distortion & subtle lens breathing
+      uv = barrelDistort(uv, 0.075);
+      if (uMicSpike > 0.05 && uFlickerSafe < 0.5) {
+        float micTear = (fastNoise(vec2(floor(uv.y * 90.0), floor(uTime * 30.0)), uTime) - 0.5);
+        uv.x += micTear * 0.004 * uMicSpike;
+      }
     }
 
     if (uGlitch > 0.01 && uFlickerSafe < 0.5) {
@@ -215,9 +226,10 @@ const COMPOSITE_FRAGMENT = /* glsl */ `
     float distSq = dot(centered, centered);
 
     vec3 col;
-    if (uChromatic > 0.5 || uGlitch > 0.05) {
-      float caBase = (uChromatic > 0.5 ? (0.0012 + uTension * 0.0032) : 0.0) + uGlitch * 0.012;
-      float offset = caBase * (0.4 + distSq * 1.4);
+    if (uChromatic > 0.5 || uGlitch > 0.05 || uBodycamMode > 0.5) {
+      float bodyCa = uBodycamMode > 0.5 ? (0.0018 + uMicSpike * 0.0028) : 0.0;
+      float caBase = (uChromatic > 0.5 ? (0.0012 + uTension * 0.0032) : 0.0) + bodyCa + uGlitch * 0.012;
+      float offset = caBase * (0.4 + distSq * 1.55);
       col.r = texture2D(tDiffuse, clamp(uv + centered * offset, 0.001, 0.999)).r;
       col.g = texture2D(tDiffuse, uv).g;
       col.b = texture2D(tDiffuse, clamp(uv - centered * offset, 0.001, 0.999)).b;
@@ -245,10 +257,19 @@ const COMPOSITE_FRAGMENT = /* glsl */ `
       float staticNoise = (fastNoise(uv * 420.0, uTime * 3.0) - 0.5) * (0.045 + uCctvInterference * 0.16);
       col = phosphor * scanline + staticNoise;
     } else {
-      col = mix(col, vec3(luma), uTension * 0.24);
-      vec3 shadowTint = vec3(0.90, 0.95, 1.05);
-      vec3 highlightTint = vec3(1.04, 1.00, 0.94);
+      col = mix(col, vec3(luma), uTension * 0.24 + (uBodycamMode > 0.5 ? 0.14 : 0.0));
+      vec3 shadowTint = uBodycamMode > 0.5 ? vec3(0.84, 0.92, 0.98) : vec3(0.90, 0.95, 1.05);
+      vec3 highlightTint = uBodycamMode > 0.5 ? vec3(1.08, 1.04, 0.96) : vec3(1.04, 1.00, 0.94);
       col *= mix(shadowTint, highlightTint, smoothstep(0.05, 0.55, luma));
+
+      if (uBodycamMode > 0.5) {
+        // Gritty low-light CMOS sensor contrast crunch & faint digital micro-scanlines
+        col = pow(max(col, 0.0), vec3(1.06));
+        float cmosNoise = (fastNoise(uv * 320.0, floor(uTime * 18.0)) - 0.5) * (0.022 + (1.0 - smoothstep(0.0, 0.18, luma)) * 0.026);
+        col += cmosNoise * (1.0 - uFlickerSafe * 0.55);
+        float microLine = 0.975 + 0.025 * sin(uv.y * 540.0);
+        col *= microLine;
+      }
     }
 
     if (uGrain > 0.5 && uCctvMode < 0.5) {
@@ -433,6 +454,8 @@ export class PostProcessPipeline {
         uGlitch: { value: 0 },
         uDamageFlash: { value: 0 },
         uFlickerSafe: { value: 0 },
+        uBodycamMode: { value: 1 },
+        uMicSpike: { value: 0 },
       },
       vertexShader: FULLSCREEN_VERTEX,
       fragmentShader: COMPOSITE_FRAGMENT,
@@ -574,6 +597,8 @@ export class PostProcessPipeline {
     this.setCompositeUniform('uGlitch', frameState.glitch ?? 0);
     this.setCompositeUniform('uDamageFlash', frameState.damageFlash ?? 0);
     this.setCompositeUniform('uFlickerSafe', frameState.flickerSafe ? 1 : 0);
+    this.setCompositeUniform('uBodycamMode', frameState.bodycamMode ? 1 : 0);
+    this.setCompositeUniform('uMicSpike', frameState.micSpike ?? 0);
     this.setCompositeUniform(
       'uBloomStrength',
       bloomActive ? (this.options.bloomStrength ?? 0.48) : 0,
