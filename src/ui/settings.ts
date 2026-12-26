@@ -8,6 +8,8 @@ export interface GameSettings {
   reducedMotion: boolean;
   flickerReduction: boolean;
   immersiveHud?: boolean;
+  bodycamMode?: boolean;
+  micEnabled?: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -18,6 +20,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   reducedMotion: false,
   flickerReduction: false,
   immersiveHud: false,
+  bodycamMode: true,
+  micEnabled: false,
 };
 
 const STORAGE_KEY = 'power-cut-settings-v1';
@@ -49,6 +53,10 @@ export function sanitizeSettings(raw: Partial<GameSettings>): GameSettings {
         : DEFAULT_SETTINGS.flickerReduction,
     immersiveHud:
       typeof raw.immersiveHud === 'boolean' ? raw.immersiveHud : Boolean(DEFAULT_SETTINGS.immersiveHud),
+    bodycamMode:
+      typeof raw.bodycamMode === 'boolean' ? raw.bodycamMode : Boolean(DEFAULT_SETTINGS.bodycamMode),
+    micEnabled:
+      typeof raw.micEnabled === 'boolean' ? raw.micEnabled : Boolean(DEFAULT_SETTINGS.micEnabled),
   };
 }
 
