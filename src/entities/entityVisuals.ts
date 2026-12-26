@@ -177,13 +177,14 @@ export class LurkerVisual {
 
 /**
  * Uncanny Mimic: matches the facility's reinforced SUPPLY-04 crate PBR material when disguised,
- * then hinges its lid open to expose writhing shadow tendrils & glowing amber slit-eyes when stalking.
+ * then silently cracks its lid open just enough for pale knotted fingers to grip the rim and
+ * sunken pinprick eyes to peer out from the black gap.
  */
 export class MimicVisual {
   readonly group = new THREE.Group();
   private readonly body = new THREE.Group();
   private readonly lidPivot = new THREE.Group();
-  private readonly tendrils: THREE.Mesh[] = [];
+  private readonly fingers: THREE.Group[] = [];
   private readonly eyeMat: THREE.MeshStandardMaterial;
   private readonly baseMesh: THREE.Mesh;
   private readonly geometries: THREE.BufferGeometry[] = [];
@@ -203,54 +204,74 @@ export class MimicVisual {
       roughness: 0.55,
       metalness: 0.5,
     });
-    const tendrilMat = new THREE.MeshStandardMaterial({
-      color: 0x090b10,
-      roughness: 0.3,
-      metalness: 0.25,
+    const paleHandMat = new THREE.MeshStandardMaterial({
+      color: 0x787166,
+      roughness: 0.62,
+      metalness: 0.08,
+    });
+    const gapVoidMat = new THREE.MeshStandardMaterial({
+      color: 0x030305,
+      roughness: 0.98,
+      metalness: 0.0,
     });
     this.eyeMat = new THREE.MeshStandardMaterial({
-      color: 0xfbbf24,
-      emissive: 0xf59e0b,
+      color: 0xf4ecd8,
+      emissive: 0xd6bfa0,
       emissiveIntensity: 0.0,
     });
-    this.materials.push(fallbackCrateMat, trimMat, tendrilMat, this.eyeMat);
+    this.materials.push(fallbackCrateMat, trimMat, paleHandMat, gapVoidMat, this.eyeMat);
 
     const boxGeo = new THREE.BoxGeometry(1.06, 1.0, 1.06);
     const lidGeo = new THREE.BoxGeometry(1.1, 0.12, 1.1);
-    const eyeGeo = new THREE.SphereGeometry(0.045, 8, 8);
-    eyeGeo.scale(1.6, 0.45, 0.7);
-    const tendrilGeo = new THREE.ConeGeometry(0.04, 0.52, 6);
-    this.geometries.push(boxGeo, lidGeo, eyeGeo, tendrilGeo);
+    const voidGeo = new THREE.BoxGeometry(0.96, 0.22, 0.96);
+    const eyeGeo = new THREE.SphereGeometry(0.018, 8, 8);
+    const fingerSegGeo = new THREE.CapsuleGeometry(0.013, 0.11, 4, 6);
+    const fingerTipGeo = new THREE.CapsuleGeometry(0.01, 0.08, 4, 6);
+    this.geometries.push(boxGeo, lidGeo, voidGeo, eyeGeo, fingerSegGeo, fingerTipGeo);
 
     this.baseMesh = new THREE.Mesh(boxGeo, sharedCrateMaterial ?? fallbackCrateMat);
     this.baseMesh.position.set(0, 0.5, 0);
     this.baseMesh.castShadow = true;
     this.baseMesh.receiveShadow = true;
 
-    // Hinged lid pivoted at rear edge so it yawns open toward the player when stalking
+    const voidBox = new THREE.Mesh(voidGeo, gapVoidMat);
+    voidBox.position.set(0, 0.94, 0);
+
+    // Hinged lid pivoted at rear edge so it cracks open subtly toward the player
     this.lidPivot.position.set(0, 1.0, 0.54);
     const lid = new THREE.Mesh(lidGeo, trimMat);
     lid.position.set(0, 0.06, -0.54);
     lid.castShadow = true;
     this.lidPivot.add(lid);
 
-    // Recessed peering eyes under lid seam
+    // Pinprick pale eyes recessed deep under lid seam
     const leftEye = new THREE.Mesh(eyeGeo, this.eyeMat);
-    leftEye.position.set(-0.2, 0.96, -0.49);
+    leftEye.position.set(-0.16, 0.965, -0.44);
     const rightEye = new THREE.Mesh(eyeGeo, this.eyeMat);
-    rightEye.position.set(0.2, 0.96, -0.49);
+    rightEye.position.set(0.16, 0.965, -0.44);
 
-    // Shadow tendrils peeking out when lid opens
-    for (let i = 0; i < 4; i++) {
-      const t = new THREE.Mesh(tendrilGeo, tendrilMat);
-      t.position.set(-0.28 + i * 0.19, 0.95, -0.36);
-      t.rotation.x = -0.65;
-      t.visible = false;
-      this.tendrils.push(t);
-      this.body.add(t);
+    // Two sets of 4 pale knotted fingers gripping over the front rim from inside the crate
+    const fingerOffsets = [-0.36, -0.31, -0.26, -0.21, 0.21, 0.26, 0.31, 0.36];
+    for (let i = 0; i < fingerOffsets.length; i++) {
+      const fx = fingerOffsets[i] ?? 0;
+      const fGroup = new THREE.Group();
+      fGroup.position.set(fx, 1.005, -0.53);
+
+      const seg1 = new THREE.Mesh(fingerSegGeo, paleHandMat);
+      seg1.rotation.x = Math.PI * 0.44;
+      seg1.position.set(0, 0.01, -0.02);
+
+      const seg2 = new THREE.Mesh(fingerTipGeo, paleHandMat);
+      seg2.rotation.x = 0.22;
+      seg2.position.set(0, -0.045, -0.055);
+
+      fGroup.add(seg1, seg2);
+      fGroup.visible = false;
+      this.fingers.push(fGroup);
+      this.body.add(fGroup);
     }
 
-    this.body.add(this.baseMesh, this.lidPivot, leftEye, rightEye);
+    this.body.add(this.baseMesh, voidBox, this.lidPivot, leftEye, rightEye);
   }
 
   /** Allows swapping in the level's exact procedural crate PBR material after level rebuild. */
@@ -263,21 +284,25 @@ export class MimicVisual {
     this.group.rotation.y = snap.yaw;
 
     if (snap.state === 'stalk') {
-      const hop = Math.abs(Math.sin(elapsed * 8.5));
-      this.body.position.set(0, hop * 0.09, 0);
-      this.body.rotation.z = Math.sin(elapsed * 8.5) * 0.06;
-      this.lidPivot.rotation.x = 0.28 + hop * 0.18;
-      this.eyeMat.emissiveIntensity = 3.4;
-      this.tendrils.forEach((t, i) => {
-        t.visible = true;
-        t.rotation.z = Math.sin(elapsed * 10 + i * 1.4) * 0.35;
+      const slide = Math.abs(Math.sin(elapsed * 7.5));
+      this.body.position.set(0, slide * 0.045, 0);
+      this.body.rotation.z = Math.sin(elapsed * 7.5) * 0.035;
+      this.lidPivot.rotation.x = 0.2 + slide * 0.09;
+      this.eyeMat.emissiveIntensity = 1.9;
+      this.fingers.forEach((f, i) => {
+        f.visible = true;
+        f.rotation.x = Math.sin(elapsed * 9 + i * 0.8) * 0.14;
       });
     } else {
       this.body.position.set(0, 0, 0);
       this.body.rotation.z = 0;
-      this.lidPivot.rotation.x = snap.isObserved ? 0.025 : 0;
-      this.eyeMat.emissiveIntensity = snap.isObserved ? 0.35 : 0.0;
-      for (const t of this.tendrils) t.visible = false;
+      // Barely-perceptible tell when observed: lid sits slightly ajar with fingers barely tucked
+      this.lidPivot.rotation.x = snap.isObserved ? 0.048 : 0;
+      this.eyeMat.emissiveIntensity = snap.isObserved ? 0.22 : 0.0;
+      for (const f of this.fingers) {
+        f.visible = snap.isObserved;
+        f.rotation.x = 0.28;
+      }
     }
   }
 
