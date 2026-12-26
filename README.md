@@ -6,7 +6,7 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?logo=typescript&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white)
 ![PWA](https://img.shields.io/badge/PWA-Offline%20Ready-4ade80)
-![Tests](https://img.shields.io/badge/Vitest-70%20Passing-6E9F18?logo=vitest&logoColor=white)
+![Tests](https://img.shields.io/badge/Vitest-76%20Passing-6E9F18?logo=vitest&logoColor=white)
 
 > **Core Rule:** Threats freeze in light, hunt in darkness, and track loud noises. Manage Sub-Level 04's shared power grid—room lights, armored bulkhead doors, CCTV terminal, and generator fuel—to restore the breakers and escape before dawn.
 
@@ -43,7 +43,11 @@ Power Cut runs entirely on **self-contained procedural shaders, 512×512 PBR tex
   - **Maintenance Hiding Lockers (`E`)**: Duck inside slatted steel lockers to break line-of-sight and hold `Shift` to silence breathing.
   - **UV Secret Wall Graffiti (`U`)**: Hold UV Inspect (or flash a Strobe Burst) to uncover hidden fluorescent survivor warnings painted across facility walls.
 - **2-Brain AI Director**: Cycles deterministically through `buildup → peak → sustain → relief`, modulating pursuit pressure and triggering eerie atmospheric micro-scares (distant pipe groans, puddle drips, vent rattles, fluorescent starter sputters).
-- **Zero-HUD Immersion Mode, Shareable Seeds & Report Cards**: Toggle **Zero-HUD Mode** in Settings for pure diegetic survival, share challenge links via URL params (`?night=3&seed=BLACKOUT99`), and download stylized **`960×540` Incident Report PNG cards** on Victory or Death.
+- **Found-Footage Bodycam Optics & Real Microphone Mode**: Default wide-angle bodycam lens curvature, low-light CMOS grain, handheld micro-roll, live `AX-04` REC timestamp, and an optional **Real Microphone Mode** (`getUserMedia` RMS/dB VU meter) where gasping or screaming draws Stalkers directly to your room.
+- **Contorted Freeze Poses & Darkness Flicker-Snap**: Mottled organic-textured Stalkers lock into 6 distinct contorted statue poses under light and trigger a rapid darkness snap-lunge whenever lights flicker off; Mimics crack their crate lids to expose pale knotted fingers gripping the rim.
+- **Rolling 4–8s WebM Death Clips & Evidence Polaroids**: Dual staggered in-browser `MediaRecorder` windows capture video + full horror audio so dying offers a 1-click **Save Last 8s Death Clip (.webm)**, a weathered **Evidence Polaroid PNG** embedding the actual live last frame + peak mic dB, and a 1-click **Copy Challenge Link** button.
+- **Physical Horror Foley & Hand-Scrawled UV Graffiti**: Multi-modal steel-plate door pounds, bone-dry freeze snaps, tape-overdriven catch stingers, raw human shift transcripts, and jagged hand-scrawled vector chalk wall warnings (zero keybind text).
+- **Zero-HUD Immersion Mode, Shareable Seeds & Report Cards**: Toggle **Zero-HUD Mode** in Settings for pure diegetic survival and share challenge links via URL params (`?night=3&seed=BLACKOUT99`).
 
 ---
 
