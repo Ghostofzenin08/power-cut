@@ -1558,6 +1558,273 @@ body.debug-active .objectives-hud {
   margin-right: 8px;
 }
 
+/* ==========================================================================
+   FOUND-FOOTAGE BODYCAM OVERLAY & LIVE REAL-MIC VU METER
+   ========================================================================== */
+.bodycam-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 19;
+}
+
+.bodycam-brackets {
+  position: absolute;
+  inset: 14px;
+}
+
+.bc-c {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-color: rgba(235, 228, 214, 0.24);
+  border-style: solid;
+  border-width: 0;
+}
+
+.bc-c.tl {
+  top: 0;
+  left: 0;
+  border-top-width: 1.5px;
+  border-left-width: 1.5px;
+}
+
+.bc-c.tr {
+  top: 0;
+  right: 0;
+  border-top-width: 1.5px;
+  border-right-width: 1.5px;
+}
+
+.bc-c.bl {
+  bottom: 0;
+  left: 0;
+  border-bottom-width: 1.5px;
+  border-left-width: 1.5px;
+}
+
+.bc-c.br {
+  bottom: 0;
+  right: 0;
+  border-bottom-width: 1.5px;
+  border-right-width: 1.5px;
+}
+
+.bodycam-stamp {
+  position: absolute;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 12px;
+  background: rgba(5, 6, 8, 0.56);
+  border-top: 1px solid rgba(235, 228, 214, 0.16);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.95);
+}
+
+.bodycam-rec-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.bodycam-rec-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--crimson);
+  box-shadow: 0 0 8px rgba(217, 56, 41, 0.85);
+  animation: bodycamPulse 1.1s steps(2, end) infinite;
+}
+
+@keyframes bodycamPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.22;
+  }
+}
+
+.bodycam-time {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: rgba(235, 228, 214, 0.92);
+  font-variant-numeric: tabular-nums;
+}
+
+.bodycam-meta {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  color: rgba(235, 228, 214, 0.54);
+}
+
+.bodycam-mic-strip {
+  position: absolute;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 11px;
+  background: rgba(5, 6, 8, 0.62);
+  border: 1px solid rgba(235, 228, 214, 0.14);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--ink-faint);
+  transition:
+    border-color 0.12s ease,
+    color 0.12s ease,
+    background 0.12s ease;
+}
+
+.bodycam-mic-strip.live {
+  color: rgba(235, 228, 214, 0.82);
+  border-color: rgba(114, 214, 155, 0.35);
+}
+
+.bodycam-mic-strip.alert {
+  color: #fecaca;
+  background: rgba(120, 14, 12, 0.82);
+  border-color: var(--crimson);
+  box-shadow: 0 0 18px rgba(217, 56, 41, 0.45);
+}
+
+.bodycam-mic-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+
+.bodycam-mic-bar {
+  width: 3px;
+  height: 4px;
+  background: rgba(235, 228, 214, 0.16);
+  transition:
+    height 0.06s linear,
+    background 0.08s ease;
+}
+
+.bodycam-mic-bar:nth-child(2) {
+  height: 5px;
+}
+.bodycam-mic-bar:nth-child(3) {
+  height: 6px;
+}
+.bodycam-mic-bar:nth-child(4) {
+  height: 7px;
+}
+.bodycam-mic-bar:nth-child(5) {
+  height: 9px;
+}
+.bodycam-mic-bar:nth-child(6) {
+  height: 10px;
+}
+.bodycam-mic-bar:nth-child(7) {
+  height: 11px;
+}
+.bodycam-mic-bar:nth-child(8) {
+  height: 12px;
+}
+
+.bodycam-mic-bar.lit {
+  background: var(--phosphor);
+}
+
+.bodycam-mic-bar.hot {
+  background: var(--crimson);
+  box-shadow: 0 0 6px rgba(217, 56, 41, 0.8);
+}
+
+/* Title screen real-mic toggle pill */
+.mic-mode-toggle {
+  margin-top: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  background: rgba(10, 12, 16, 0.82);
+  border: 1px solid var(--hairline-strong);
+  border-left: 3px solid var(--ink-dim);
+  color: var(--ink-bone);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  align-self: flex-start;
+  transition:
+    border-color 0.16s ease,
+    background 0.16s ease;
+}
+
+.mic-mode-toggle:hover {
+  border-color: var(--tungsten);
+  background: rgba(22, 24, 30, 0.92);
+}
+
+.mic-mode-toggle.active {
+  border-left-color: var(--crimson);
+  border-color: rgba(217, 56, 41, 0.55);
+  background: rgba(45, 10, 10, 0.72);
+}
+
+.mic-mode-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-faint);
+}
+
+.mic-mode-toggle.active .mic-mode-dot {
+  background: var(--crimson);
+  box-shadow: 0 0 8px var(--crimson);
+}
+
+/* Captured Evidence Polaroid preview on Death / Victory screens */
+.evidence-polaroid {
+  margin: 14px 0 8px;
+  width: min(360px, 86vw);
+  padding: 10px 10px 18px;
+  background: #e6dfd1;
+  color: #161513;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.82);
+  transform: rotate(-1.2deg);
+}
+
+.evidence-polaroid img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #060709;
+  filter: contrast(1.12) saturate(0.84);
+}
+
+.evidence-polaroid-cap {
+  margin-top: 8px;
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #2b2722;
+}
+
+.evidence-polaroid-cap b {
+  color: #a61c14;
+}
+
 @media (max-width: 600px) {
   .guide-tabs {
     grid-template-columns: repeat(2, minmax(0, 1fr));
