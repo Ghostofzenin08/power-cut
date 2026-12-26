@@ -13,6 +13,8 @@ export type EntitySoundKind = 'stalker' | 'lurker' | 'mimic' | 'lightEater';
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private recordDest: MediaStreamAudioDestinationNode | null = null;
+  private overdriveCurve: Float32Array<ArrayBuffer> | null = null;
   private reverbSend: GainNode | null = null;
   private droneGain: GainNode | null = null;
   private droneFilter: BiquadFilterNode | null = null;
@@ -33,6 +35,11 @@ export class AudioEngine {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.muted ? 0 : this.masterVolume;
       this.masterGain.connect(this.ctx.destination);
+      if (typeof this.ctx.createMediaStreamDestination === 'function') {
+        this.recordDest = this.ctx.createMediaStreamDestination();
+        this.masterGain.connect(this.recordDest);
+      }
+      this.overdriveCurve = this.createOverdriveCurve(24);
 
       this.noiseBuffer = this.createNoiseBuffer(this.ctx);
       this.setupCorridorReverb(this.ctx, this.masterGain);
@@ -45,6 +52,11 @@ export class AudioEngine {
     if (this.ctx && this.ctx.state === 'suspended') {
       void this.ctx.resume().catch(() => undefined);
     }
+  }
+
+  /** Exposes mixed game audio stream so rolling bodycam death clips include full horror audio. */
+  getCaptureStream(): MediaStream | null {
+    return this.recordDest?.stream ?? null;
   }
 
   setVolume(volume: number): void {
@@ -242,48 +254,72 @@ export class AudioEngine {
     this.playTone(620, 310, 0.06, 'square', 0.06, false);
   }
 
-  /** Heavy metallic bulkhead slam when the Stalker violently pounds a closed powered door. */
+  /** Heavy multi-modal metallic bulkhead slam when the Stalker violently pounds a closed powered door. */
   playDoorPound(pos: Vec3Like, occlusion = 0): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
     const panner = this.createSpatialPanner(this.ctx, pos);
-    const lpf = this.createOcclusionFilter(this.ctx, occlusion * 0.7);
+    const lpf = this.createOcclusionFilter(this.ctx, occlusion * 0.65);
     const atten = 1 - occlusion * 0.25;
 
-    // Deep sub-metallic door resonance boom
-    const osc = this.ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(118, now);
-    osc.frequency.exponentialRampToValueAtTime(32, now + 0.36);
+    // 1. Sub-cabinet impact thump
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(104, now);
+    sub.frequency.exponentialRampToValueAtTime(29, now + 0.34);
+    const sGain = this.ctx.createGain();
+    sGain.gain.setValueAtTime(0.46 * atten, now);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+    sub.connect(sGain);
+    sGain.connect(lpf);
+    sub.start(now);
+    sub.stop(now + 0.42);
 
-    const oGain = this.ctx.createGain();
-    oGain.gain.setValueAtTime(0.42 * atten, now);
-    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
-    osc.connect(oGain);
-    oGain.connect(lpf);
-
-    // Metallic clatter burst
+    // 2. Inharmonic steel-plate modal resonator excited by impulse noise
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.value = 680;
-    bp.Q.value = 2.6;
-    const nGain = this.ctx.createGain();
-    nGain.gain.setValueAtTime(0.28 * atten, now);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-    src.connect(bp);
-    bp.connect(nGain);
-    nGain.connect(lpf);
+    const modes: readonly [number, number, number][] = [
+      [152, 8.5, 0.22],
+      [274, 10.0, 0.16],
+      [442, 12.0, 0.12],
+      [715, 7.5, 0.15],
+    ];
+    for (const [freq, q, peak] of modes) {
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = freq;
+      bp.Q.value = q;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(peak * atten, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(lpf);
+    }
+
+    // 3. Delayed loose bolt rattle (75ms after hit)
+    const rattle = this.ctx.createBufferSource();
+    rattle.buffer = this.noiseBuffer;
+    const rBp = this.ctx.createBiquadFilter();
+    rBp.type = 'bandpass';
+    rBp.frequency.value = 1850;
+    rBp.Q.value = 4.2;
+    const rGain = this.ctx.createGain();
+    rGain.gain.setValueAtTime(0.001, now + 0.06);
+    rGain.gain.linearRampToValueAtTime(0.11 * atten, now + 0.085);
+    rGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    rattle.connect(rBp);
+    rBp.connect(rGain);
+    rGain.connect(lpf);
 
     lpf.connect(panner);
     panner.connect(this.masterGain);
     if (this.reverbSend) panner.connect(this.reverbSend);
 
-    osc.start(now);
-    osc.stop(now + 0.45);
     src.start(now);
-    src.stop(now + 0.24);
+    src.stop(now + 0.36);
+    rattle.start(now + 0.06);
+    rattle.stop(now + 0.26);
   }
 
   /** Eerie AI Director micro-scare sounds (distant pipe groan, puddle drip, vent rattle). */
@@ -370,97 +406,209 @@ export class AudioEngine {
     this.playTone(72, 24, 1.1, 'sine', 0.28, false);
   }
 
+  /** Visceral bodycam-overloaded shriek + sub-bass chest impact + tape static tear on catch. */
   playCatchStinger(): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
-    // Dissonant metallic screech + visceral sub-bass impact
-    for (const [f0, f1, type, g] of [
-      [840, 1420, 'sawtooth', 0.16],
-      [888, 1360, 'sawtooth', 0.14],
-      [96, 28, 'sine', 0.34],
+
+    const shaper = this.ctx.createWaveShaper();
+    if (this.overdriveCurve) shaper.curve = this.overdriveCurve;
+    shaper.oversample = '2x';
+
+    const outGain = this.ctx.createGain();
+    outGain.gain.setValueAtTime(0.55, now);
+    outGain.gain.exponentialRampToValueAtTime(0.001, now + 0.78);
+    shaper.connect(outGain);
+    outGain.connect(this.masterGain);
+    if (this.reverbSend) outGain.connect(this.reverbSend);
+
+    // 1. Chest-rattling sub impact
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(110, now);
+    sub.frequency.exponentialRampToValueAtTime(24, now + 0.55);
+    const subGain = this.ctx.createGain();
+    subGain.gain.setValueAtTime(0.45, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
+    sub.connect(subGain);
+    subGain.connect(this.masterGain);
+    sub.start(now);
+    sub.stop(now + 0.7);
+
+    // 2. Multi-formant inhuman shriek driven by overloaded noise + dissonant brass pair
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    for (const [f0, f1, q] of [
+      [520, 890, 5.5],
+      [1260, 1980, 6.2],
+      [2550, 1420, 4.5],
+    ] as const) {
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(f0, now);
+      bp.frequency.exponentialRampToValueAtTime(f1, now + 0.45);
+      bp.Q.value = q;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.32, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+      noise.connect(bp);
+      bp.connect(g);
+      g.connect(shaper);
+    }
+    noise.start(now);
+    noise.stop(now + 0.74);
+
+    for (const [f0, f1] of [
+      [212, 168],
+      [226, 179],
     ] as const) {
       const osc = this.ctx.createOscillator();
-      osc.type = type;
+      osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(f0, now);
-      osc.frequency.exponentialRampToValueAtTime(f1, now + 0.62);
-      const gain = this.ctx.createGain();
-      gain.gain.setValueAtTime(g, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
-      osc.connect(gain);
-      gain.connect(this.masterGain);
-      if (this.reverbSend) gain.connect(this.reverbSend);
+      osc.frequency.exponentialRampToValueAtTime(f1, now + 0.65);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.18, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
+      osc.connect(g);
+      g.connect(shaper);
       osc.start(now);
-      osc.stop(now + 0.75);
+      osc.stop(now + 0.72);
     }
   }
 
+  /** Bone-dry joint snap + sudden vacuum drop when an entity locks rigid in direct light. */
   playFreezeCut(pos: Vec3Like, occlusion = 0): void {
-    if (!this.ctx || !this.masterGain) return;
-    const now = this.ctx.currentTime;
-    const panner = this.createSpatialPanner(this.ctx, pos);
-    const lpf = this.createOcclusionFilter(this.ctx, occlusion);
-
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(580, now);
-    osc.frequency.exponentialRampToValueAtTime(68, now + 0.17);
-
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.18 * (1 - occlusion * 0.45), now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
-
-    osc.connect(lpf);
-    lpf.connect(gain);
-    gain.connect(panner);
-    panner.connect(this.masterGain);
-    if (this.reverbSend) panner.connect(this.reverbSend);
-    osc.start(now);
-    osc.stop(now + 0.21);
-  }
-
-  playEntityStep(kind: EntitySoundKind, pos: Vec3Like, occlusion = 0): void {
-    if (!this.ctx || !this.masterGain) return;
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
     const panner = this.createSpatialPanner(this.ctx, pos);
     const lpf = this.createOcclusionFilter(this.ctx, occlusion);
     const atten = 1 - occlusion * 0.42;
 
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
+    // Dry skeletal crack transient
+    const crack = this.ctx.createBufferSource();
+    crack.buffer = this.noiseBuffer;
+    const cBp = this.ctx.createBiquadFilter();
+    cBp.type = 'bandpass';
+    cBp.frequency.setValueAtTime(1650, now);
+    cBp.frequency.exponentialRampToValueAtTime(420, now + 0.09);
+    cBp.Q.value = 3.6;
+    const cGain = this.ctx.createGain();
+    cGain.gain.setValueAtTime(0.32 * atten, now);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    crack.connect(cBp);
+    cBp.connect(cGain);
+    cGain.connect(lpf);
 
-    if (kind === 'stalker') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(98, now);
-      osc.frequency.exponentialRampToValueAtTime(38, now + 0.16);
-      gain.gain.setValueAtTime(0.28 * atten, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-    } else if (kind === 'lurker') {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(260, now);
-      osc.frequency.exponentialRampToValueAtTime(105, now + 0.085);
-      gain.gain.setValueAtTime(0.17 * atten, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
-    } else if (kind === 'mimic') {
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(135, now);
-      osc.frequency.linearRampToValueAtTime(192, now + 0.13);
-      gain.gain.setValueAtTime(0.14 * atten, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
-    } else {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(720, now);
-      osc.frequency.exponentialRampToValueAtTime(290, now + 0.19);
-      gain.gain.setValueAtTime(0.14 * atten, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
-    }
+    // Sudden hollow sub drop
+    const thud = this.ctx.createOscillator();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(112, now);
+    thud.frequency.exponentialRampToValueAtTime(36, now + 0.16);
+    const tGain = this.ctx.createGain();
+    tGain.gain.setValueAtTime(0.2 * atten, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    thud.connect(tGain);
+    tGain.connect(lpf);
 
-    osc.connect(lpf);
-    lpf.connect(gain);
-    gain.connect(panner);
+    lpf.connect(panner);
     panner.connect(this.masterGain);
     if (this.reverbSend) panner.connect(this.reverbSend);
-    osc.start(now);
-    osc.stop(now + 0.23);
+    crack.start(now);
+    crack.stop(now + 0.14);
+    thud.start(now);
+    thud.stop(now + 0.2);
+  }
+
+  /** Eerie sudden scrape-whoosh + ballast snap when a threat lunges during a light flicker. */
+  playFlickerSnap(pos: Vec3Like, occlusion = 0): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const panner = this.createSpatialPanner(this.ctx, pos);
+    const lpf = this.createOcclusionFilter(this.ctx, occlusion);
+    const atten = 1 - occlusion * 0.35;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(460, now);
+    bp.frequency.exponentialRampToValueAtTime(2100, now + 0.14);
+    bp.Q.value = 2.4;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.24 * atten, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+    src.connect(bp);
+    bp.connect(gain);
+    gain.connect(lpf);
+    lpf.connect(panner);
+    panner.connect(this.masterGain);
+    if (this.reverbSend) panner.connect(this.reverbSend);
+    src.start(now);
+    src.stop(now + 0.24);
+  }
+
+  playEntityStep(kind: EntitySoundKind, pos: Vec3Like, occlusion = 0): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const panner = this.createSpatialPanner(this.ctx, pos);
+    const lpf = this.createOcclusionFilter(this.ctx, occlusion);
+    const atten = 1 - occlusion * 0.42;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    const nGain = this.ctx.createGain();
+
+    if (kind === 'stalker') {
+      // Wet heavy stride + subtle floor grit scrape
+      bp.frequency.value = 340;
+      bp.Q.value = 1.6;
+      nGain.gain.setValueAtTime(0.22 * atten, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+      const heel = this.ctx.createOscillator();
+      heel.type = 'sine';
+      heel.frequency.setValueAtTime(86, now);
+      heel.frequency.exponentialRampToValueAtTime(30, now + 0.13);
+      const hGain = this.ctx.createGain();
+      hGain.gain.setValueAtTime(0.26 * atten, now);
+      hGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      heel.connect(hGain);
+      hGain.connect(lpf);
+      heel.start(now);
+      heel.stop(now + 0.16);
+    } else if (kind === 'lurker') {
+      // Rapid dry insectoid claw clicks
+      bp.frequency.value = 2150;
+      bp.Q.value = 4.2;
+      nGain.gain.setValueAtTime(0.18 * atten, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    } else if (kind === 'mimic') {
+      // Heavy dragged wood/steel crate scrape across concrete
+      bp.frequency.setValueAtTime(420, now);
+      bp.frequency.linearRampToValueAtTime(680, now + 0.16);
+      bp.Q.value = 3.2;
+      nGain.gain.setValueAtTime(0.16 * atten, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    } else {
+      // High-voltage corona crackle
+      bp.frequency.value = 3100;
+      bp.Q.value = 2.8;
+      nGain.gain.setValueAtTime(0.14 * atten, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    }
+
+    src.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(lpf);
+    lpf.connect(panner);
+    panner.connect(this.masterGain);
+    if (this.reverbSend) panner.connect(this.reverbSend);
+    src.start(now);
+    src.stop(now + 0.2);
   }
 
   dispose(): void {
@@ -597,6 +745,16 @@ export class AudioEngine {
     filter.connect(this.ballastGain);
     this.ballastGain.connect(dest);
     osc.start();
+  }
+
+  private createOverdriveCurve(drive: number): Float32Array<ArrayBuffer> {
+    const samples = 512;
+    const curve = new Float32Array(new ArrayBuffer(samples * 4));
+    for (let i = 0; i < samples; i++) {
+      const x = (i * 2) / samples - 1;
+      curve[i] = Math.tanh(x * drive);
+    }
+    return curve;
   }
 
   private createNoiseBuffer(ctx: AudioContext): AudioBuffer {
