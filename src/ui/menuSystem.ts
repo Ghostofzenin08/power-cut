@@ -1,4 +1,9 @@
-import { downloadIncidentReportCard, type IncidentReportData } from './incidentCardExport';
+import {
+  buildChallengeShareUrl,
+  downloadIncidentReportCard,
+  type IncidentReportData,
+} from './incidentCardExport';
+import type { MicCaptureState } from '../audio/micDetector';
 import type { GameSettings, QualityPreset } from './settings';
 
 export type MenuScreen =
@@ -23,6 +28,8 @@ export interface MenuCallbacks {
   onNextNight: () => void;
   onQuitToMain: () => void;
   onSettingsChange: (next: GameSettings) => void;
+  onToggleMicMode?: (enable: boolean) => void;
+  onDownloadDeathClip?: () => void;
   onCloseMemo?: () => void;
   onUiHover?: () => void;
   onUiConfirm?: () => void;
@@ -55,6 +62,8 @@ export class MenuSystem {
   private settings: GameSettings;
   private continueNight: number | null = null;
   private bestGrades: Partial<Record<number, string>> = {};
+  private micStatus: MicCaptureState = 'off';
+  private deathClipButton: HTMLButtonElement | null = null;
   private readonly callbacks: MenuCallbacks;
 
   constructor(
@@ -108,6 +117,19 @@ export class MenuSystem {
     if (bestGrades) {
       this.bestGrades = { ...bestGrades };
     }
+  }
+
+  setMicStatus(status: MicCaptureState, micEnabled: boolean): void {
+    this.micStatus = status;
+    this.settings = { ...this.settings, micEnabled };
+    if (this.currentScreen === 'main') {
+      this.showMain();
+    }
+  }
+
+  setDeathClipReady(ready: boolean): void {
+    if (!this.deathClipButton) return;
+    this.deathClipButton.style.display = ready ? 'inline-flex' : 'none';
   }
 
   showMemo(title: string, body: string): void {
@@ -242,12 +264,35 @@ export class MenuSystem {
     );
     addNav(
       'SYSTEM OPTIONS',
-      'Graphics quality, Zero-HUD immersion, audio, sensitivity & accessibility.',
+      'Bodycam optics, real mic mode, graphics quality, audio & accessibility.',
       () => {
         this.settingsReturnScreen = 'main';
         this.showSettings();
       },
     );
+
+    const micActive = this.micStatus === 'active';
+    const micToggle = document.createElement('button');
+    micToggle.type = 'button';
+    micToggle.className = `mic-mode-toggle${micActive ? ' active' : ''}`;
+    const micText =
+      this.micStatus === 'active'
+        ? 'REAL MIC MODE: LIVE  //  IT HEARS YOU BREATHE'
+        : this.micStatus === 'requesting'
+          ? 'REAL MIC MODE: REQUESTING PERMISSION...'
+          : this.micStatus === 'denied'
+            ? 'REAL MIC MODE: BLOCKED BY BROWSER (CLICK TO RETRY)'
+            : 'REAL MIC MODE: OFF  //  CLICK TO LET IT HEAR YOUR VOICE';
+    micToggle.innerHTML = `<i class="mic-mode-dot"></i><span>${micText}</span>`;
+    micToggle.addEventListener('mouseenter', () => {
+      hoverCaption.textContent =
+        'Optional: uses your real microphone—gasping or screaming draws the Stalker directly to your position.';
+      this.callbacks.onUiHover?.();
+    });
+    micToggle.addEventListener('click', () => {
+      this.callbacks.onUiConfirm?.();
+      this.callbacks.onToggleMicMode?.(!micActive);
+    });
 
     const bottomMeta = document.createElement('div');
     bottomMeta.className = 'title-bottom-meta';
@@ -264,7 +309,7 @@ export class MenuSystem {
       (gradeEntries ? `<span class="meta-sep">|</span><span class="grade-tags">${gradeEntries}</span>` : '');
 
     bottomMeta.append(hoverCaption, feedLine);
-    stage.append(topStamp, title, tagline, divider, nav, bottomMeta);
+    stage.append(topStamp, title, tagline, divider, nav, micToggle, bottomMeta);
     this.backdrop.appendChild(stage);
   }
 
@@ -546,12 +591,14 @@ export class MenuSystem {
   showDeath(
     killer: 'stalker' | 'lurker' | 'mimic' | 'blackout',
     report?: IncidentReportData,
+    clipReady = false,
   ): void {
     this.currentScreen = 'death';
     this.tutorialBanner.style.display = 'none';
     this.backdrop.className = 'menu-backdrop death-scrim';
     this.backdrop.style.display = 'flex';
     this.backdrop.innerHTML = '';
+    this.deathClipButton = null;
 
     const titleMap: Record<string, string> = {
       stalker: 'CAUGHT BY THE STALKER',
@@ -565,7 +612,7 @@ export class MenuSystem {
 
     const eyebrow = document.createElement('div');
     eyebrow.className = 'end-eyebrow danger';
-    eyebrow.textContent = 'BIOMETRIC SIGNAL TERMINATED';
+    eyebrow.textContent = 'BODYCAM SIGNAL TERMINATED';
 
     const h = document.createElement('h1');
     h.className = 'end-title danger';
@@ -573,6 +620,25 @@ export class MenuSystem {
 
     const rule = document.createElement('div');
     rule.className = 'end-rule danger';
+
+    if (report?.snapshotDataUrl) {
+      const pol = document.createElement('div');
+      pol.className = 'evidence-polaroid';
+      const img = document.createElement('img');
+      img.src = report.snapshotDataUrl;
+      img.alt = 'Last recovered bodycam frame';
+      const cap = document.createElement('div');
+      cap.className = 'evidence-polaroid-cap';
+      const micTag =
+        report.peakMicDb && report.peakMicDb > 35
+          ? `MIC PEAK ${Math.round(report.peakMicDb)} dB`
+          : `SEED ${report.seed.slice(0, 14)}`;
+      cap.innerHTML = `<span>LAST FRAME // ${micTag}</span><b>SIGNAL LOST</b>`;
+      pol.append(img, cap);
+      stage.append(eyebrow, h, rule, pol);
+    } else {
+      stage.append(eyebrow, h, rule);
+    }
 
     const hint = document.createElement('p');
     hint.className = 'end-hint';
@@ -585,12 +651,21 @@ export class MenuSystem {
         this.callbacks.onRestartNight();
       }),
     );
+
+    const clipBtn = this.createActionButton('SAVE LAST 8S DEATH CLIP (.WEBM)', 'secondary', () => {
+      this.callbacks.onDownloadDeathClip?.();
+    });
+    clipBtn.style.display = clipReady ? 'inline-flex' : 'none';
+    this.deathClipButton = clipBtn;
+    actions.appendChild(clipBtn);
+
     if (report) {
       actions.appendChild(
-        this.createActionButton('EXPORT INCIDENT DOSSIER (PNG)', 'secondary', () => {
+        this.createActionButton('SAVE EVIDENCE POLAROID (PNG)', 'secondary', () => {
           downloadIncidentReportCard(report);
         }),
       );
+      actions.appendChild(this.createCopyLinkButton(report.nightNumber, report.seed));
     }
     actions.appendChild(
       this.createActionButton('ABORT TO TITLE', 'secondary', () => {
@@ -598,7 +673,7 @@ export class MenuSystem {
       }),
     );
 
-    stage.append(eyebrow, h, rule, hint, actions);
+    stage.append(hint, actions);
     this.backdrop.appendChild(stage);
   }
 
@@ -659,10 +734,11 @@ export class MenuSystem {
     }
     if (report) {
       actions.appendChild(
-        this.createActionButton('EXPORT INCIDENT DOSSIER (PNG)', 'secondary', () => {
+        this.createActionButton('SAVE EVIDENCE POLAROID (PNG)', 'secondary', () => {
           downloadIncidentReportCard(report);
         }),
       );
+      actions.appendChild(this.createCopyLinkButton(report.nightNumber, report.seed));
     }
     actions.append(
       this.createActionButton('REPLAY SHIFT  [R]', 'secondary', () => {
@@ -764,6 +840,28 @@ export class MenuSystem {
 
     form.appendChild(
       this.createToggleRow(
+        'BODYCAM OPTICS',
+        this.settings.bodycamMode !== false,
+        (checked) => {
+          this.updateSettings({ bodycamMode: checked });
+        },
+        'Wide-angle bodycam lens curvature, low-light CMOS grain, handheld sway & live REC timestamp.',
+      ),
+    );
+
+    form.appendChild(
+      this.createToggleRow(
+        'REAL MICROPHONE MODE',
+        Boolean(this.settings.micEnabled),
+        (checked) => {
+          this.callbacks.onToggleMicMode?.(checked);
+        },
+        'Threats react to your actual microphone—speaking, gasping, or screaming draws them straight to you.',
+      ),
+    );
+
+    form.appendChild(
+      this.createToggleRow(
         'ZERO-HUD IMMERSION',
         Boolean(this.settings.immersiveHud),
         (checked) => {
@@ -811,6 +909,21 @@ export class MenuSystem {
 
     panel.append(h, p, rule);
     return panel;
+  }
+
+  private createCopyLinkButton(nightNumber: number, seed: string): HTMLButtonElement {
+    const btn = this.createActionButton('COPY CHALLENGE LINK', 'secondary', () => {
+      const url = buildChallengeShareUrl(nightNumber, seed);
+      const clip = (navigator as Partial<Navigator>).clipboard;
+      if (clip) {
+        void clip.writeText(url).catch(() => undefined);
+      }
+      btn.textContent = 'LINK COPIED';
+      window.setTimeout(() => {
+        btn.textContent = 'COPY CHALLENGE LINK';
+      }, 1800);
+    });
+    return btn;
   }
 
   private createActionButton(
