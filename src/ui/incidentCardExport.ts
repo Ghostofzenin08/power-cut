@@ -13,6 +13,10 @@ export interface IncidentReportData {
   freezesTriggered: number;
   blackoutsCount: number;
   causeOfDeath?: string;
+  /** Live captured bodycam frame (JPEG/PNG data URL) taken right before death or extraction. */
+  snapshotDataUrl?: string | null;
+  /** Peak microphone dB recorded when Mic Mode was active. */
+  peakMicDb?: number | null;
 }
 
 /**
@@ -31,9 +35,171 @@ export function parseShiftUrlParams(search: string): ParsedShiftQuery {
   return { night, seed };
 }
 
+export function buildChallengeShareUrl(nightNumber: number, seed: string): string {
+  if (typeof window === 'undefined') {
+    return `?night=${nightNumber}&seed=${encodeURIComponent(seed)}`;
+  }
+  const url = new URL(window.location.href);
+  url.search = `?night=${nightNumber}&seed=${encodeURIComponent(seed)}`;
+  return url.toString();
+}
+
+function drawEvidenceCard(
+  ctx: CanvasRenderingContext2D,
+  report: IncidentReportData,
+  photo: HTMLImageElement | null,
+): void {
+  const isWin = report.outcome === 'SURVIVED';
+  const stampColor = isWin ? '#1d6b43' : '#a61c14';
+
+  // Weathered archival evidence folder background (no generic dark-slate dashboard cards)
+  ctx.fillStyle = '#151310';
+  ctx.fillRect(0, 0, 960, 540);
+
+  // Paper fiber grain across backdrop
+  for (let i = 0; i < 1600; i++) {
+    const gx = (i * 197) % 960;
+    const gy = (i * 353) % 540;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(235, 224, 200, 0.03)' : 'rgba(0, 0, 0, 0.14)';
+    ctx.fillRect(gx, gy, 2, 2);
+  }
+
+  // Left: Tilted Physical Bodycam Evidence Polaroid
+  ctx.save();
+  ctx.translate(310, 278);
+  ctx.rotate(-0.028);
+
+  // Polaroid drop shadow & aged cream paper stock
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
+  ctx.fillRect(-254, -206, 516, 424);
+  ctx.fillStyle = '#e7dfd0';
+  ctx.fillRect(-260, -214, 516, 424);
+
+  // Photo inner frame
+  ctx.fillStyle = '#07080a';
+  ctx.fillRect(-240, -194, 476, 304);
+  if (photo) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-240, -194, 476, 304);
+    ctx.clip();
+    const scale = Math.max(476 / Math.max(1, photo.width), 304 / Math.max(1, photo.height));
+    const dw = photo.width * scale;
+    const dh = photo.height * scale;
+    ctx.drawImage(photo, -240 + (476 - dw) / 2, -194 + (304 - dh) / 2, dw, dh);
+    // Subtle dark vignette over captured frame
+    const vig = ctx.createRadialGradient(-2, -42, 80, -2, -42, 270);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(0,0,0,0.48)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(-240, -194, 476, 304);
+    ctx.restore();
+  } else {
+    ctx.fillStyle = '#2b2a28';
+    ctx.font = 'bold 20px ui-monospace, Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('CAM FEED CORRUPTED // NO FRAME', -2, -38);
+    ctx.textAlign = 'left';
+  }
+
+  // Bodycam timestamp burned onto photo corner
+  const mins = String(Math.floor(report.elapsedSeconds / 60)).padStart(2, '0');
+  const secs = String(Math.floor(report.elapsedSeconds % 60)).padStart(2, '0');
+  ctx.fillStyle = 'rgba(244, 236, 220, 0.88)';
+  ctx.font = 'bold 13px ui-monospace, Consolas, monospace';
+  ctx.fillText(`AX-04  REC  02:${mins}:${secs}`, -226, -168);
+
+  // Handwritten-style ink caption on bottom Polaroid margin
+  ctx.fillStyle = '#1d1b18';
+  ctx.font = 'bold 21px ui-monospace, Consolas, monospace';
+  ctx.fillText(
+    isWin
+      ? `SHIFT 0${report.nightNumber} EXTRACTED`
+      : `LAST FRAME // ${(report.causeOfDeath ?? 'DARKNESS').toUpperCase()}`,
+    -236,
+    148,
+  );
+  ctx.fillStyle = '#534c42';
+  ctx.font = '14px ui-monospace, Consolas, monospace';
+  ctx.fillText(
+    `SEED: ${report.seed.slice(0, 22)}   ·   FUEL ${report.fuelRemainingPercent.toFixed(0)}%`,
+    -236,
+    176,
+  );
+
+  // Translucent masking tape across top of Polaroid
+  ctx.fillStyle = 'rgba(216, 198, 152, 0.56)';
+  ctx.fillRect(-52, -230, 108, 28);
+  ctx.restore();
+
+  // Right: Typewritten Archival Evidence Slip
+  ctx.fillStyle = '#1f1c18';
+  ctx.fillRect(606, 42, 314, 456);
+  ctx.strokeStyle = 'rgba(235, 224, 200, 0.2)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(606, 42, 314, 456);
+
+  ctx.fillStyle = '#e5a63c';
+  ctx.font = 'bold 12px ui-monospace, Consolas, monospace';
+  ctx.fillText('EVIDENCE RECOVERY // SUB-LEVEL 04', 628, 74);
+
+  ctx.fillStyle = '#ebe4d6';
+  ctx.font = 'bold 34px ui-monospace, Consolas, monospace';
+  ctx.fillText('POWER CUT', 628, 118);
+
+  ctx.strokeStyle = 'rgba(235, 224, 200, 0.22)';
+  ctx.beginPath();
+  ctx.moveTo(628, 134);
+  ctx.lineTo(898, 134);
+  ctx.stroke();
+
+  const rows: [string, string][] = [
+    ['SHIFT', `NIGHT 0${report.nightNumber} / 04`],
+    ['DURATION', `${mins}:${secs}`],
+    ['FUEL LEFT', `${report.fuelRemainingPercent.toFixed(0)}%`],
+    ['FREEZES', String(report.freezesTriggered)],
+    ['BLACKOUTS', String(report.blackoutsCount)],
+    [
+      'MIC PEAK',
+      report.peakMicDb && report.peakMicDb > 35 ? `${Math.round(report.peakMicDb)} dB` : 'MIC OFF',
+    ],
+  ];
+
+  rows.forEach(([label, val], idx) => {
+    const ry = 170 + idx * 34;
+    ctx.fillStyle = 'rgba(235, 224, 200, 0.52)';
+    ctx.font = '12px ui-monospace, Consolas, monospace';
+    ctx.fillText(label, 628, ry);
+    ctx.fillStyle = '#ebe4d6';
+    ctx.font = 'bold 15px ui-monospace, Consolas, monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(val, 896, ry);
+    ctx.textAlign = 'left';
+  });
+
+  // Angled Rubber Stamp Seal (SIGNAL LOST / SURVIVED)
+  ctx.save();
+  ctx.translate(762, 412);
+  ctx.rotate(-0.11);
+  ctx.strokeStyle = stampColor;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(-114, -34, 228, 68);
+  ctx.strokeRect(-108, -28, 216, 56);
+  ctx.fillStyle = stampColor;
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 28px ui-monospace, Consolas, monospace';
+  ctx.fillText(isWin ? `RANK ${report.grade}` : 'SIGNAL LOST', 0, 10);
+  ctx.restore();
+
+  // Footer deep-link seed
+  ctx.fillStyle = 'rgba(235, 224, 200, 0.44)';
+  ctx.font = '11px ui-monospace, Consolas, monospace';
+  ctx.fillText(`?night=${report.nightNumber}&seed=${report.seed.slice(0, 26)}`, 628, 482);
+}
+
 /**
- * Generates and downloads a shareable 960x540 stylized "SUB-LEVEL 04 INCIDENT REPORT" PNG card
- * summarizing shift rank, seed, time, fuel, freezes, and survival outcome.
+ * Generates and downloads a weathered 960x540 Bodycam Evidence Polaroid PNG
+ * embedding the actual live last-frame screenshot taken right before death or escape.
  */
 export function downloadIncidentReportCard(report: IncidentReportData): void {
   const canvas = document.createElement('canvas');
@@ -42,117 +208,27 @@ export function downloadIncidentReportCard(report: IncidentReportData): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  const isWin = report.outcome === 'SURVIVED';
-  const accent = isWin ? '#4ade80' : '#ef4444';
+  const triggerDownload = (): void => {
+    const link = document.createElement('a');
+    link.download = `power-cut-evidence-n${report.nightNumber}-${report.seed.replace(/[^a-z0-9_-]/gi, '_')}.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  };
 
-  // Dark industrial slate background
-  const grad = ctx.createLinearGradient(0, 0, 960, 540);
-  grad.addColorStop(0, '#050911');
-  grad.addColorStop(1, '#0d1522');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 960, 540);
-
-  // Subtle schematic grid
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.07)';
-  ctx.lineWidth = 1;
-  for (let x = 0; x < 960; x += 40) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, 540);
-    ctx.stroke();
-  }
-  for (let y = 0; y < 540; y += 40) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(960, y);
-    ctx.stroke();
+  if (report.snapshotDataUrl) {
+    const img = new Image();
+    img.onload = () => {
+      drawEvidenceCard(ctx, report, img);
+      triggerDownload();
+    };
+    img.onerror = () => {
+      drawEvidenceCard(ctx, report, null);
+      triggerDownload();
+    };
+    img.src = report.snapshotDataUrl;
+    return;
   }
 
-  // Outer dossier frame & top bar
-  ctx.strokeStyle = accent;
-  ctx.lineWidth = 4;
-  ctx.strokeRect(24, 24, 912, 492);
-  ctx.fillStyle = accent;
-  ctx.fillRect(24, 24, 912, 10);
-
-  // Eyebrow & title
-  ctx.fillStyle = '#f59e0b';
-  ctx.font = 'bold 18px ui-monospace, Consolas, monospace';
-  ctx.fillText('FACILITY SUB-LEVEL 04  //  OFFICIAL SHIFT INCIDENT REPORT', 54, 78);
-
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = 'bold 54px ui-monospace, Consolas, monospace';
-  ctx.fillText('POWER CUT', 54, 144);
-
-  // Big Grade / Outcome Stamp on top-right
-  ctx.strokeStyle = accent;
-  ctx.lineWidth = 5;
-  ctx.strokeRect(720, 58, 184, 128);
-  ctx.fillStyle = accent;
-  ctx.textAlign = 'center';
-  ctx.font = 'bold 18px ui-monospace, Consolas, monospace';
-  ctx.fillText(isWin ? 'SHIFT GRADE' : 'STATUS', 812, 92);
-  ctx.font = 'bold 64px ui-monospace, Consolas, monospace';
-  ctx.fillText(isWin ? report.grade : 'KIA', 812, 162);
-  ctx.textAlign = 'left';
-
-  // Outcome headline
-  ctx.fillStyle = accent;
-  ctx.font = 'bold 28px ui-monospace, Consolas, monospace';
-  const headline = isWin
-    ? `NIGHT ${report.nightNumber} SURVIVED — GRID RESTORED`
-    : `NIGHT ${report.nightNumber} TERMINATED — ${(report.causeOfDeath ?? 'DARKNESS').toUpperCase()}`;
-  ctx.fillText(headline, 54, 214);
-
-  // Telemetry stats grid
-  const mins = Math.floor(report.elapsedSeconds / 60)
-    .toString()
-    .padStart(2, '0');
-  const secs = Math.floor(report.elapsedSeconds % 60)
-    .toString()
-    .padStart(2, '0');
-
-  const stats: readonly [string, string][] = [
-    ['SHAREABLE SEED', report.seed],
-    ['SHIFT DURATION', `${mins}:${secs}`],
-    ['FUEL REMAINING', `${report.fuelRemainingPercent.toFixed(0)}%`],
-    ['ENTITIES FROZEN', String(report.freezesTriggered)],
-    ['GRID BLACKOUTS', String(report.blackoutsCount)],
-    ['DIFFICULTY', `NIGHT ${report.nightNumber} / 4`],
-  ];
-
-  stats.forEach(([label, val], i) => {
-    const col = i % 3;
-    const row = Math.floor(i / 3);
-    const sx = 54 + col * 290;
-    const sy = 262 + row * 94;
-
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-    ctx.fillRect(sx, sy, 268, 76);
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(sx, sy, 268, 76);
-
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = 'bold 13px ui-monospace, Consolas, monospace';
-    ctx.fillText(label, sx + 14, sy + 26);
-
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 24px ui-monospace, Consolas, monospace';
-    ctx.fillText(val.slice(0, 16), sx + 14, sy + 58);
-  });
-
-  // Footer
-  ctx.fillStyle = '#64748b';
-  ctx.font = '15px ui-monospace, Consolas, monospace';
-  ctx.fillText(
-    `Challenge Link Param: ?night=${report.nightNumber}&seed=${encodeURIComponent(report.seed)}`,
-    54,
-    488,
-  );
-
-  const link = document.createElement('a');
-  link.download = `power-cut-night${report.nightNumber}-${report.seed.replace(/[^a-z0-9_-]/gi, '_')}.png`;
-  link.href = canvas.toDataURL('image/png');
-  link.click();
+  drawEvidenceCard(ctx, report, null);
+  triggerDownload();
 }
